@@ -23,27 +23,37 @@ import { QuestSystem } from '../systems/QuestSystem.js';
 import { TerrainOps } from '../systems/TerrainOps.js';
 import { Effects } from '../systems/Effects.js';
 import { AudioSystem } from '../systems/AudioSystem.js';
+import { ASSETS } from './Assets.js';
 import { GlitchSystem } from '../systems/GlitchSystem.js';
 import { applyEntityDynamics } from '../systems/EntityDynamics.js';
 
+// 天空：Poly Haven「Moonless Golf」夜空全景（CC0）。世界崩壞時染成紫色並扭曲，修復後恢復自然色調。
 const skyVS = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); gl_Position.z = gl_Position.w; }`;
-const skyFS = `uniform float uTime; uniform float uStable; varying vec3 vDir;
-float hash(vec3 p){ p = fract(p*0.3183099+.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+const skyFS = `uniform float uTime; uniform float uStable; uniform sampler2D uMap; uniform float uHasMap; varying vec3 vDir;
 void main(){
-  float h = vDir.y;
-  vec3 broken = mix(vec3(0.07,0.04,0.13), vec3(0.32,0.12,0.42), smoothstep(-0.2,0.5,h));
-  broken = mix(broken, vec3(0.02,0.02,0.06), smoothstep(0.4,1.0,h));
-  vec3 calm = mix(vec3(0.75,0.82,0.95), vec3(0.25,0.5,0.9), smoothstep(-0.1,0.7,h));
-  vec3 col = mix(broken, calm, uStable);
-  // 星點
-  vec3 q = floor(vDir*220.0); float s = step(0.996, hash(q)) * smoothstep(0.0,0.3,h) * (1.0-uStable);
-  col += vec3(s);
-  // 天空裂痕
-  float crack = abs(sin(vDir.x*9.0 + sin(vDir.z*7.0+uTime*0.2)*1.4) + vDir.y*3.0 - 1.2);
-  float glow = smoothstep(0.08, 0.0, crack) * smoothstep(0.05,0.4,h) * (1.0-uStable);
-  col += vec3(0.6,0.25,1.0)*glow*(0.7+0.3*sin(uTime*3.0));
-  gl_FragColor = vec4(col,1.0);
+  vec3 d = normalize(vDir);
+  float wob = (1.0-uStable) * 0.004 * sin(d.y*40.0 + uTime*1.5);
+  vec2 uv = vec2(atan(d.z, d.x) / 6.2831853 + 0.5 + wob, asin(clamp(d.y,-1.0,1.0)) / 3.1415926 + 0.5);
+  vec3 tex = texture2D(uMap, uv).rgb;
+  vec3 base = mix(vec3(0.05,0.04,0.1), vec3(0.2,0.1,0.3), smoothstep(-0.2,0.5,d.y));
+  vec3 col = mix(base, tex, uHasMap);
+  vec3 broken = col * vec3(1.15, 0.7, 1.6) * 1.5 + vec3(0.05, 0.0, 0.09);
+  vec3 calm = col * vec3(1.0, 1.05, 1.2) * 1.8 + vec3(0.02, 0.04, 0.08);
+  gl_FragColor = vec4(mix(broken, calm, uStable), 1.0);
+  #include <colorspace_fragment>
 }`;
+
+// 畫質等級：自動模式會依實際幀率在這些等級之間切換。
+// scale：渲染解析度倍率；prCap：裝置像素比上限；shadow：陰影貼圖尺寸（0＝關閉）；bloom：光暈後製。
+export const QUALITY_LEVELS = [
+  { name: '極低', scale: 0.6, prCap: 1, shadow: 0, bloom: false, fx: 0.35, subSteps: 3 },
+  { name: '低', scale: 0.8, prCap: 1, shadow: 0, bloom: false, fx: 0.5, subSteps: 3 },
+  { name: '中', scale: 1, prCap: 1.25, shadow: 1024, bloom: false, fx: 0.7, subSteps: 4 },
+  { name: '高', scale: 1, prCap: 1.5, shadow: 1024, bloom: true, fx: 0.85, subSteps: 4 },
+  { name: '極高', scale: 1, prCap: 2, shadow: 2048, bloom: true, fx: 1, subSteps: 5 },
+];
+const FIXED_LEVEL = { low: 1, medium: 2, high: 4 };
+const isCoarse = () => typeof matchMedia === 'function' && (matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches));
 
 // 遊戲核心：建立渲染、世界與所有系統，並驅動主迴圈與狀態機。
 export class Game {
@@ -59,12 +69,24 @@ export class Game {
     this.renderQuality = 2;
     this.difficulty = CONFIG.difficulties.normal;
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    // 手機上關閉 MSAA（高 DPI 螢幕上成本高、效果小），改由解析度等級控制畫質
+    this.coarse = isCoarse();
+    this.renderer = new THREE.WebGLRenderer({ antialias: !this.coarse, powerPreference: 'high-performance' });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
+    // 環境光照：Poly Haven HDRI 經 PMREM 預濾波，讓金屬／冰／水晶有真實反射
+    if (ASSETS.env) {
+      try {
+        const pm = new THREE.PMREMGenerator(this.renderer);
+        this.envMap = pm.fromEquirectangular(ASSETS.env).texture;
+        pm.dispose();
+      } catch (err) {
+        console.warn('環境貼圖建立失敗', err);
+      }
+    }
     this.canvas = this.renderer.domElement;
     this.camera = new THREE.PerspectiveCamera(this.settings.get('fov'), 1, 0.1, 900);
     this.input = new Input(this.canvas, this.bus);
@@ -96,11 +118,15 @@ export class Game {
     scene.fog = new THREE.FogExp2(0x1a1230, 0.0075);
     const sky = new THREE.Mesh(
       new THREE.SphereGeometry(600, 32, 16),
-      new THREE.ShaderMaterial({ vertexShader: skyVS, fragmentShader: skyFS, uniforms: { uTime: { value: 0 }, uStable: { value: 0 } }, side: THREE.BackSide, depthWrite: false, fog: false })
+      new THREE.ShaderMaterial({ vertexShader: skyVS, fragmentShader: skyFS, uniforms: { uTime: { value: 0 }, uStable: { value: 0 }, uMap: { value: ASSETS.textures.sky || null }, uHasMap: { value: ASSETS.textures.sky ? 1 : 0 } }, side: THREE.BackSide, depthWrite: false, fog: false })
     );
     sky.renderOrder = -1;
     scene.add(sky);
     this.sky = sky;
+    if (this.envMap) {
+      scene.environment = this.envMap;
+      scene.environmentIntensity = 0.9;
+    }
     this.hemi = new THREE.HemisphereLight(0x9fb8ff, 0x2a1838, 0.9);
     scene.add(this.hemi);
     const sun = new THREE.DirectionalLight(0xffe8d0, 2.4);
@@ -153,7 +179,7 @@ export class Game {
     this.stats = { manipulations: 0, rulesCreated: 0, chainMax: 0, start: 0 };
     this.elapsed = 0;
     this.cleanupTimer = 0;
-    if (this.composer) this.setupComposer();
+    if (this.qualityLevel != null) this.applyLevel(this.qualityLevel);
     this.bus.emit('world:built');
   }
 
@@ -180,23 +206,77 @@ export class Game {
   }
 
   // ---------- 畫質 ----------
+  /** 依設定決定畫質等級；自動模式從適合裝置的等級開始，之後由 autoQuality() 調整。 */
   applyQuality() {
     const q = this.settings.get('quality');
-    this.renderQuality = q === 'low' ? 0 : q === 'medium' ? 1 : 2;
-    const pr = Math.min(window.devicePixelRatio || 1, [1, 1.5, 2][this.renderQuality]);
+    this.touch = this.coarse || !!this.input?.touch;
+    if (q === 'auto') {
+      this.autoMax = this.touch ? 3 : 4;
+      if (this.qualityLevel == null || !this.autoActive) this.qualityLevel = this.touch ? 1 : 3;
+      this.autoActive = true;
+    } else {
+      this.autoActive = false;
+      this.qualityLevel = FIXED_LEVEL[q] ?? 2;
+    }
+    this.auto = { t: 0, frames: 0, good: 0, cooldown: 3, lastDown: -1e9 };
+    this.applyLevel(this.qualityLevel);
+  }
+
+  applyLevel(i) {
+    const L = QUALITY_LEVELS[i];
+    this.qualityLevel = i;
+    this.renderQuality = i <= 1 ? 0 : i === 2 ? 1 : 2;
+    const pr = Math.min(window.devicePixelRatio || 1, L.prCap) * L.scale;
     this.renderer.setPixelRatio(pr);
-    this.renderer.shadowMap.enabled = this.renderQuality > 0;
-    this.sun.castShadow = this.renderQuality > 0;
-    const size = this.renderQuality === 2 ? 2048 : 1024;
-    if (this.sun.shadow.mapSize.x !== size) {
-      this.sun.shadow.mapSize.set(size, size);
+    const shadows = L.shadow > 0;
+    if (this.renderer.shadowMap.enabled !== shadows) {
+      this.renderer.shadowMap.enabled = shadows;
+      // 切換陰影需要重新編譯材質
+      this.scene.traverse((o) => o.material && (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => (m.needsUpdate = true)));
+    }
+    this.sun.castShadow = shadows;
+    if (shadows && this.sun.shadow.mapSize.x !== L.shadow) {
+      this.sun.shadow.mapSize.set(L.shadow, L.shadow);
       this.sun.shadow.map?.dispose();
       this.sun.shadow.map = null;
     }
-    this.effects.quality = [0.4, 0.7, 1][this.renderQuality];
-    if (this.renderQuality > 0) this.setupComposer();
+    this.physics.maxSubSteps = L.subSteps;
+    this.effects.quality = L.fx;
+    if (L.bloom) this.setupComposer();
     else this.composer = null;
     this.resize();
+    this.bus.emit('quality:level', { level: i, name: L.name, auto: this.autoActive });
+  }
+
+  /** 自動畫質：每 2 秒量一次實際幀率，太低就降一級，長時間順暢再升一級。 */
+  autoQuality(realDt) {
+    if (!this.autoActive || document.hidden) return;
+    const a = this.auto;
+    if (a.cooldown > 0) {
+      a.cooldown -= realDt;
+      return;
+    }
+    a.t += realDt;
+    a.frames++;
+    if (a.t < 2) return;
+    const fps = a.frames / a.t;
+    a.t = 0;
+    a.frames = 0;
+    const now = performance.now();
+    if (fps < 45 && this.qualityLevel > 0) {
+      a.good = 0;
+      a.lastDown = now;
+      a.cooldown = 1.5;
+      this.applyLevel(this.qualityLevel - 1);
+    } else if (fps > 57 && this.qualityLevel < this.autoMax) {
+      a.good++;
+      // 降級後 20 秒內不升級，避免來回跳動
+      if (a.good >= 3 && now - a.lastDown > 20000) {
+        a.good = 0;
+        a.cooldown = 1.5;
+        this.applyLevel(this.qualityLevel + 1);
+      }
+    } else a.good = 0;
   }
 
   setupComposer() {
@@ -212,6 +292,7 @@ export class Game {
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    this.vh = h;
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -308,7 +389,9 @@ export class Game {
     const loop = () => {
       requestAnimationFrame(loop);
       this.clock.update();
-      const dt = Math.min(this.clock.getDelta(), 0.1);
+      const raw = this.clock.getDelta();
+      const dt = Math.min(raw, 0.1);
+      if (this.state === 'playing' || this.state === 'menu') this.autoQuality(Math.min(raw, 0.5));
       try {
         const t0 = performance.now();
         this.frame(dt);
@@ -326,13 +409,14 @@ export class Game {
 
   controls() {
     const i = this.input;
+    const tm = Math.hypot(i.moveX, i.moveY);
     return {
-      forward: (i.down('KeyW') || i.down('ArrowUp') ? 1 : 0) - (i.down('KeyS') || i.down('ArrowDown') ? 1 : 0),
-      strafe: (i.down('KeyD') || i.down('ArrowRight') ? 1 : 0) - (i.down('KeyA') || i.down('ArrowLeft') ? 1 : 0),
+      forward: (i.down('KeyW') || i.down('ArrowUp') ? 1 : 0) - (i.down('KeyS') || i.down('ArrowDown') ? 1 : 0) + i.moveY,
+      strafe: (i.down('KeyD') || i.down('ArrowRight') ? 1 : 0) - (i.down('KeyA') || i.down('ArrowLeft') ? 1 : 0) + i.moveX,
       jump: i.justPressed('Space'),
       jumpHeld: i.down('Space'),
       crouch: i.down('KeyC') || i.down('ControlLeft'),
-      sprint: i.down('ShiftLeft') || i.down('ShiftRight'),
+      sprint: i.down('ShiftLeft') || i.down('ShiftRight') || tm > 0.92,
     };
   }
 

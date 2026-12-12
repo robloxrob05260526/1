@@ -13,7 +13,7 @@ npm run build      # 產生 dist/（相對路徑，可直接放到任何靜態�
 npm run preview    # 以 http://localhost:4173 預覽建置結果
 ```
 
-需要支援 WebGL 的瀏覽器（Chrome / Edge / Firefox 最新版），建議使用滑鼠與鍵盤。
+需要支援 WebGL 的瀏覽器（Chrome / Edge / Safari / Firefox 最新版）。桌機用滑鼠與鍵盤，手機與平板（橫向）會自動切換成觸控操作。
 
 ## 操作
 
@@ -28,6 +28,19 @@ npm run preview    # 以 http://localhost:4173 預覽建置結果
 | 按住 R | 時間倒流（選取的物體，未選取則全部） |
 | L／J／Esc | 規則編輯器／任務進度／暫停 |
 | F | 在能源塔範圍內嵌入碎片、完成修復 |
+
+### 觸控操作（手機／平板，橫向）
+
+| 操作 | 功能 |
+| --- | --- |
+| 左半邊拖曳 | 虛擬搖桿移動，推到底即衝刺 |
+| 右半邊拖曳／輕點 | 轉動視角／對準星執行主要動作 |
+| 右下圓形按鈕 | 跳躍、主要動作、次要動作（無重力時多一顆「下降」） |
+| 右下方形按鈕列 | 目前模式的專屬動作，例如物體模式的多選、抓取、投擲、吸附、拉近、推開、旋轉 |
+| 底部工具列 | 切換七種操控模式 |
+| 右上按鈕 | 任務進度、操控面板（右側抽屜，含「世界操控」與「物體屬性」兩頁）、暫停 |
+
+直向持握時會提示轉成橫向。主選單與暫停選單都有全螢幕按鈕（瀏覽器允許時）。
 
 ## 七種世界操控
 
@@ -56,32 +69,55 @@ npm run preview    # 以 http://localhost:4173 預覽建置結果
    - **南・斷裂之橋**：踩上就會從遠端崩塌的木板橋。先用時間暫停木板、讓木板掉落後倒流再暫停、或用傳送門／地形繞過。
    - **西・封閉密室**：沒有入口的密室。傳送門可以穿透相位玻璃投射到密室地板，或用空間區域變換把碎片搬出來。
    - **東南・天秤祭壇**：壓力板需要 1200 kg。改物體重量、建立「木材重量 ×5」之類的規則、或從湖底撈出石球。
-3. HUD 隨時顯示目前任務、剩餘碎片、最近目標的提示，以及畫面上的目標路標與距離。
-4. 集滿 5 個碎片回到能源塔按 F → 修復動畫 → 結算畫面（時間、操控次數、建立的規則、最大連鎖、評價 S/A/B/C）→ 解鎖更高難度。
-5. 困難／混沌：定期發生「現實故障」（重力翻轉、時間凝滯、地形震盪、未知規則注入），並有穩定度倒數，歸零即失敗。
+3. 第一次進入普通難度會有 7 步**新手教學**（移動、轉視角、跳躍、目標、選取、抓取、七種能力），每一步偵測到玩家真的做到才前進，可略過，也可從暫停選單重新播放。
+4. **任務卡**顯示最近碎片「需要哪種能力」，附一鍵切換按鈕與 3–4 個步驟（觸控與鍵鼠各有對應文字，定義在 `ui/guides.js`）；抵達試煉區時任務卡會自動展開。任務進度視窗（J）列出全部碎片的做法。畫面上的路標顯示目標方向與距離。
+5. 集滿 5 個碎片回到能源塔按 F → 修復動畫 → 結算畫面（時間、操控次數、建立的規則、最大連鎖、評價 S/A/B/C）→ 解鎖更高難度。
+6. 困難／混沌：定期發生「現實故障」（重力翻轉、時間凝滯、地形震盪、未知規則注入），並有穩定度倒數，歸零即失敗。
 
 ## 專案架構
 
 ```
 src/
-  core/      Game（主迴圈、狀態機、渲染）、Input、Settings、EventBus、config（所有上限）
+  core/      Game（主迴圈、狀態機、渲染）、Assets（外部素材載入與備援）、Input（鍵鼠＋觸控虛擬輸入）、Settings、EventBus、config（所有上限）
   world/     Physics（每個物體各自的重力／時間）、Terrain（可改寫高度場）、Zones（區域）、Level（關卡與五個試煉）
   objects/   ObjectManager（網格＋剛體實體、屬性套用）、Materials（材質物理參數）
   player/    Player（任意重力方向的角色控制器）、CameraRig（隨重力轉向的第三人稱鏡頭）
   manip/     ManipTool（統一操控工具：瞄準、選取、抓取、輸入派送）、Transaction（預覽確認／取消）、modes/（七個模式）
   systems/   RuleSystem、QuestSystem、TimeSystem、SpaceSystem、EnergySystem、TerrainOps、EntityDynamics、GlitchSystem、Effects、AudioSystem
-  ui/        UI（所有畫面與 HUD）、Controls（宣告式控制項渲染器）、PropertyPanel、RuleEditor、styles.css
+  ui/        UI（所有畫面與響應式 HUD）、TouchControls（虛擬搖桿與觸控按鈕）、modeActions（各模式動作定義）、icons（自動產生）、Controls、PropertyPanel、RuleEditor、styles.css
+public/assets/  外部素材（貼圖、天空、模型、音效），見下方「素材來源與授權」
+tools/build-icons.mjs  從 game-icons 圖示集擷取用到的圖示，產生 src/ui/icons.js
+tools/pack-models.mjs  把 Kenney .glb 與其貼圖打包成自含 GLB，以 base64 存成 .json（部分靜態主機不提供 .glb）
 tests/e2e.mjs   以真實瀏覽器跑完整驗收流程
 ```
 
 模式只宣告「有哪些控制項」，由 `ui/Controls.js` 統一產生面板，避免重複的 UI 程式碼。
 
+## 素材來源與授權
+
+遊戲畫面、模型、音效、圖示與字型都取自公開授權的外部素材，沒有自行手繪。
+
+| 用途 | 素材 | 來源 | 授權 |
+| --- | --- | --- | --- |
+| 玩家角色（含 idle／walk／sprint／jump／fall 動畫）、遺跡石柱、雕像、旗幟、城牆、拱門、樹、獎盃 | Kenney「Mini Arena」 | [Kenney](https://kenney.nl)，經 [KenneyNL/Starter-Kit-Basic-Scene](https://github.com/KenneyNL/Starter-Kit-Basic-Scene) 取得 | CC0 |
+| 音效（跳躍、落地、碎片、破壞、確認、取消、旋轉、點擊、脈衝、模式切換、故障、投擲、抓取）與環境音 | Kenney 遊戲音效 | [KenneyNL Starter Kits](https://github.com/KenneyNL)（3D Platformer、FPS、City Builder） | CC0 |
+| 夜空全景與環境光照 | Poly Haven「Moonless Golf」HDRI | [Poly Haven](https://polyhaven.com/a/moonless_golf)，經 three.js 範例資源取得 | CC0 |
+| 冰材質（顏色、法線） | ambientCG「Ice002」 | [ambientCG](https://ambientcg.com/view?id=Ice002)，經 three.js 範例資源取得 | CC0 |
+| 地表岩地、石材、石磚（金屬材質用）、木箱、木板貼圖與法線貼圖 | rockyGround、rock、floor、crate、wood | [BabylonJS/Assets](https://github.com/BabylonJS/Assets) | CC BY 4.0（© Babylon.js 貢獻者） |
+| 介面與工具列圖示（50 個） | game-icons.net | [game-icons.net](https://game-icons.net)（Lorc、Delapouite 等作者），經 `@iconify-json/game-icons` 取得 | CC BY 3.0 |
+| 字型 | Chakra Petch、Noto Sans TC | [Google Fonts](https://fonts.google.com) | SIL OFL 1.1 |
+
+貼圖已轉為 JPG、音效轉為單聲道 MP3 以縮小體積（手機也能播放）；模型打包成 `public/assets/models/*.json`。任何素材載入失敗時，遊戲會退回內建的程序外觀繼續執行，不會中斷。
+
 ## 效能與錯誤處理
 
 - 所有可建立的東西都有上限（`core/config.js`）：物體 160、自行生成 40、碎塊 48（25 秒後消失）、能量球 16、區域 10、傳送門 3 組、能量場 6、規則 12、規則組合 10、多選 12、倒流紀錄 10 秒。
 - 粒子、衝擊波、光束都使用固定大小的物件池；漂浮碎石用 InstancedMesh。
-- 固定步長物理（1/60 秒，每幀最多 6 子步）、規則每 0.1 秒評估一次、面板每 0.25 秒刷新。
-- 畫質設定：低（無陰影與光暈）／中／高。
+- 固定步長物理（1/60 秒，每幀最多 3–5 子步，依畫質等級；裝置太慢時寧可放慢也不讓物理拖垮幀率）、規則每 0.1 秒評估一次、面板每 0.25 秒刷新。
+- 靜止的物體會進入物理休眠，重力或規則改變、被推動、支撐物被移除時自動喚醒；非動態物體之間（例如祭壇柵欄 × 地形）不做碰撞測試；地形射線檢測用 BVH（three-mesh-bvh）加速。以 Pixel 7 模擬測量，遊戲中每幀 CPU 時間約從 30 ms 降到 6 ms。
+- 畫質：自動（預設）／低／中／高。自動模式依實際幀率在 5 個等級間切換（渲染解析度 0.6×–1×、像素比上限、陰影、光暈），手機從「低」開始、最高到「高」。設定中開啟「顯示 FPS」可看到目前等級。
+- 手機上關閉 MSAA；遊戲畫面上的面板不使用背景模糊（每幀重算成本高）。
+- 素材以最多 6 個並行請求載入，載入畫面顯示進度。
 - 掉出世界的物體會回到原位（關卡物體）或被移除（生成物）；玩家掉入深淵會回到最後的安全位置，暫停選單也有「回到安全位置」。
 - WebGL 不支援、啟動失敗、主迴圈例外、localStorage 無法寫入都有處理。
 
@@ -92,9 +128,13 @@ npm run build && npm run preview   # 另開一個終端機
 node tests/e2e.mjs                 # 需要 Playwright + Chromium
 ```
 
-測試以 Playwright 開啟真實的 Chromium（SwiftShader 軟體繪圖），用鍵盤、滑鼠與遊戲內同一套操控函式完成驗收清單，所有與物理相關的等待都以遊戲內模擬時間計算。結果與截圖寫入 `tests/out/`。
+測試以 Playwright 開啟真實的 Chromium（SwiftShader 軟體繪圖），用鍵盤、滑鼠與遊戲內同一套操控函式完成驗收清單，所有與物理相關的等待（包含走路、等待鏡頭轉向、能源塔修復動畫）都以遊戲內模擬時間計算。結果與截圖寫入 `tests/out/`。
 
-最近一次結果（16/16 通過）：
+新手教學與任務卡指引另有 `node tests/tutorial-check.cjs`（Pixel 7 橫向，用觸控事件逐步完成 7 個教學步驟，再檢查抵達重力懸崖時任務卡自動展開、顯示所需能力與步驟、一鍵切換模式）。
+
+觸控操作另有 `node tests/touch-check.cjs`：以 Pixel 7 橫向模擬，透過 DevTools 協定送出真實觸控事件，檢查虛擬搖桿移動（約 10 m）、右側拖曳轉視角、跳躍按鈕（上升約 2 m）、工具列切換模式、操控面板與暫停按鈕。
+
+最近一次結果（16/16 通過）。軟體繪圖下畫面很慢，這個流程在換上新素材後曾出現時好時壞的情況（走橋時偏離中線掉落、等待時間以真實時間計算），已把測試腳本改為以遊戲內時間等待並沿橋中線分段前進；仍建議遇到單項失敗時重跑一次確認：
 
 | # | 項目 | 結果 |
 | --- | --- | --- |
@@ -111,9 +151,12 @@ node tests/e2e.mjs                 # 需要 Playwright + Chromium
 
 ## 已知限制
 
-- 測試只在無頭 Chromium（軟體繪圖）上執行，尚未在實體 GPU、Safari、Firefox 或行動裝置上驗證；不支援觸控操作。
+- 效能數字是在桌機 CPU 上模擬手機量到的，實體手機的 GPU 表現沒有量過；自動畫質會在實機上自行往下調。
+- 自動測試只在無頭 Chromium（軟體繪圖）上執行；手機版只用 Playwright 模擬 Pixel 7 橫向畫面截圖檢查版面，觸控操作沒有自動化測試，也還沒在實體手機、Safari 或 Firefox 上驗證。
+- 字型從 Google Fonts 載入，離線時會退回系統字型。
 - 傳送門是動態漩渦材質，不會即時渲染另一端的畫面。
 - 能量連鎖反應受物理影響：脈衝會把水晶推開，因此每次連鎖傳到接收塔的能量不一定相同，有時需要再直接注入。
 - 沿牆走上懸崖需要在越過頂緣時對頂面切換重力，時機稍有難度。
 - 物理引擎為 cannon-es：極高速物體仍可能穿透薄物體；改寫地形時，位於快速升起斜坡上的物體可能被擠落。
-- 音效與環境音以 Web Audio 即時合成，沒有配樂檔案。
+- 環境音是 Kenney 的環境音循環，沒有正式配樂。
+- Kenney 模型是明亮的低多邊形風格，和紫色崩壞天空的寫實貼圖並列時風格不完全一致。

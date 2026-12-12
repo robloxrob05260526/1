@@ -10,8 +10,21 @@ export class Physics {
     this.bus = bus;
     this.world = new CANNON.World({ gravity: new CANNON.Vec3(0, 0, 0) });
     this.world.broadphase = new CANNON.SAPBroadphase(this.world);
-    this.world.allowSleep = false;
-    this.world.solver.iterations = 10;
+    // 兩個都不是動態物體（運動學 × 靜態、運動學 × 運動學）時不必做碰撞測試：
+    // cannon 預設仍會計算這些組合（例如祭壇柵欄 × 地形），是很大的浪費。
+    const base = this.world.broadphase.needBroadphaseCollision.bind(this.world.broadphase);
+    this.world.broadphase.needBroadphaseCollision = (a, b) => (a.type === CANNON.Body.DYNAMIC || b.type === CANNON.Body.DYNAMIC) && base(a, b);
+    // 靜止的物體進入休眠：不再計算碰撞與積分，是手機上最大的效能來源。
+    // 重力改變、被推動或被操控時會在 EntityDynamics／step() 中喚醒。
+    this.world.allowSleep = true;
+    this.world.solver.iterations = 8;
+    // 只讓動態物體休眠；運動學／靜態物體由程式直接控制
+    this.world.addEventListener('addBody', ({ body }) => {
+      if (body.type === CANNON.Body.DYNAMIC && !body.userData?.player) {
+        body.sleepSpeedLimit = 0.45; // 高度場上的方塊會輕微抖動，門檻太低會永遠睡不著
+        body.sleepTimeLimit = 0.6;
+      } else body.allowSleep = false;
+    });
     this.world.defaultContactMaterial.friction = 0.4;
     this.world.defaultContactMaterial.restitution = 0.1;
     this.terrainMaterial = new CANNON.Material({ friction: 0.8, restitution: 0.5 });
@@ -55,11 +68,13 @@ export class Physics {
 
   /** 固定步長推進，pre/post 回呼在每個子步驟呼叫。 */
   step(dt, pre, post) {
-    const { fixedStep, maxSubSteps } = CONFIG.physics;
+    const { fixedStep } = CONFIG.physics;
+    const maxSubSteps = this.maxSubSteps || CONFIG.physics.maxSubSteps;
     this.accumulator = Math.min(this.accumulator + dt, fixedStep * maxSubSteps);
     let steps = 0;
     while (this.accumulator >= fixedStep && steps < maxSubSteps) {
       pre(fixedStep);
+      this.wakeMoved();
       this.world.step(fixedStep);
       post(fixedStep);
       this.accumulator -= fixedStep;
@@ -67,6 +82,24 @@ export class Physics {
       this.stepCount++;
     }
     return this.accumulator / fixedStep;
+  }
+
+  /** 休眠中的物體若被其他系統設定了速度或施力，立刻喚醒。 */
+  wakeMoved() {
+    for (const b of this.world.bodies) {
+      if (b.sleepState !== CANNON.Body.SLEEPING) continue;
+      if (b.velocity.lengthSquared() > 0.25 || b.angularVelocity.lengthSquared() > 0.25 || b.force.lengthSquared() > 1e-6) b.wakeUp();
+    }
+  }
+
+  /** 喚醒附近的物體（例如支撐物被移除）。 */
+  wakeNear(pos, r) {
+    for (const b of this.world.bodies) if (b.sleepState === CANNON.Body.SLEEPING && b.position.distanceTo(pos) < r) b.wakeUp();
+  }
+
+  /** 喚醒所有動態物體（例如物體被移除，堆在上面的東西要掉下來）。 */
+  wakeAll() {
+    for (const b of this.world.bodies) if (b.sleepState === CANNON.Body.SLEEPING) b.wakeUp();
   }
 
   /** 以 cannon 射線偵測（玩家位於碰撞群組 2，射線只檢測群組 1）。 */

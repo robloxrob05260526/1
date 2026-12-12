@@ -2,6 +2,17 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { CONFIG, COLORS, clamp } from '../core/config.js';
 import { MATERIALS } from './Materials.js';
+import { texRepeat } from '../core/Assets.js';
+
+// 每種物質對應的外部貼圖（見 Assets.js 與 README 素材來源）
+const MAT_TEX = {
+  stone: ['rock', 'rockN'],
+  metal: ['tiles', 'tilesN'],
+  wood: ['wood', null],
+  rubber: [null, 'groundN'],
+  ice: ['ice', 'iceN'],
+  crystal: [null, 'iceN'],
+};
 
 let idCounter = 0;
 const geoCache = new Map();
@@ -205,6 +216,7 @@ export class ObjectManager {
     }
     b.aabbNeedsUpdate = true;
     b.updateBoundingRadius();
+    b.wakeUp();
   }
 
   /** 把基礎屬性＋規則修正套用到剛體上（真實物理效果）。 */
@@ -212,18 +224,36 @@ export class ObjectManager {
     const b = e.body;
     const restitution = e.mods.bounce != null ? e.mods.bounce : e.props.restitution;
     const friction = e.mods.ice ? 0 : e.props.friction;
+    if (b.material.restitution !== restitution || b.material.friction !== friction) b.wakeUp();
     b.material.restitution = restitution;
     b.material.friction = friction;
     this.rebuildShape(e);
     if (e.isDynamic && Math.abs(b.mass - e.effectiveMass) > 0.01) {
       b.mass = e.effectiveMass;
       b.updateMassProperties();
+      b.wakeUp();
     }
+  }
+
+  applyTextures(e) {
+    const key = e.props.material;
+    if (e.texKey === key) return;
+    e.texKey = key;
+    let [mapKey, nKey] = MAT_TEX[key] || [null, null];
+    if (key === 'wood' && e.shapeType === 'box' && Math.max(...e.size) < 1.2) mapKey = 'crate';
+    const dim = Math.max(...e.size) * 2;
+    const rep = mapKey === 'crate' ? 1 : Math.max(1, Math.round(dim / 2.5));
+    e.material.map?.dispose();
+    e.material.normalMap?.dispose();
+    e.material.map = mapKey ? texRepeat(mapKey, rep) : null;
+    e.material.normalMap = nKey ? texRepeat(nKey, rep) : null;
+    e.material.needsUpdate = true;
   }
 
   applyLook(e) {
     if (!e.material) return;
     const matDef = MATERIALS[e.props.material];
+    if (!e.userData.noTexture) this.applyTextures(e);
     const c = new THREE.Color(COLORS[e.props.color]?.hex ?? 0xffffff);
     c.lerp(new THREE.Color(matDef.tint), 0.35);
     e.material.color.copy(c);
@@ -299,6 +329,7 @@ export class ObjectManager {
     if (i < 0) return;
     this.entities.splice(i, 1);
     this.physics.world.removeBody(e.body);
+    this.physics.wakeNear?.(e.body.position, 6);
     this.scene.remove(e.mesh);
     if (e.material) e.material.dispose();
     this.byBody.delete(e.body);
