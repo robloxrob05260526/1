@@ -23,26 +23,24 @@ import { QuestSystem } from '../systems/QuestSystem.js';
 import { TerrainOps } from '../systems/TerrainOps.js';
 import { Effects } from '../systems/Effects.js';
 import { AudioSystem } from '../systems/AudioSystem.js';
+import { ASSETS } from './Assets.js';
 import { GlitchSystem } from '../systems/GlitchSystem.js';
 import { applyEntityDynamics } from '../systems/EntityDynamics.js';
 
+// 天空：Poly Haven「Moonless Golf」夜空全景（CC0）。世界崩壞時染成紫色並扭曲，修復後恢復自然色調。
 const skyVS = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); gl_Position.z = gl_Position.w; }`;
-const skyFS = `uniform float uTime; uniform float uStable; varying vec3 vDir;
-float hash(vec3 p){ p = fract(p*0.3183099+.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+const skyFS = `uniform float uTime; uniform float uStable; uniform sampler2D uMap; uniform float uHasMap; varying vec3 vDir;
 void main(){
-  float h = vDir.y;
-  vec3 broken = mix(vec3(0.07,0.04,0.13), vec3(0.32,0.12,0.42), smoothstep(-0.2,0.5,h));
-  broken = mix(broken, vec3(0.02,0.02,0.06), smoothstep(0.4,1.0,h));
-  vec3 calm = mix(vec3(0.75,0.82,0.95), vec3(0.25,0.5,0.9), smoothstep(-0.1,0.7,h));
-  vec3 col = mix(broken, calm, uStable);
-  // 星點
-  vec3 q = floor(vDir*220.0); float s = step(0.996, hash(q)) * smoothstep(0.0,0.3,h) * (1.0-uStable);
-  col += vec3(s);
-  // 天空裂痕
-  float crack = abs(sin(vDir.x*9.0 + sin(vDir.z*7.0+uTime*0.2)*1.4) + vDir.y*3.0 - 1.2);
-  float glow = smoothstep(0.08, 0.0, crack) * smoothstep(0.05,0.4,h) * (1.0-uStable);
-  col += vec3(0.6,0.25,1.0)*glow*(0.7+0.3*sin(uTime*3.0));
-  gl_FragColor = vec4(col,1.0);
+  vec3 d = normalize(vDir);
+  float wob = (1.0-uStable) * 0.004 * sin(d.y*40.0 + uTime*1.5);
+  vec2 uv = vec2(atan(d.z, d.x) / 6.2831853 + 0.5 + wob, asin(clamp(d.y,-1.0,1.0)) / 3.1415926 + 0.5);
+  vec3 tex = texture2D(uMap, uv).rgb;
+  vec3 base = mix(vec3(0.05,0.04,0.1), vec3(0.2,0.1,0.3), smoothstep(-0.2,0.5,d.y));
+  vec3 col = mix(base, tex, uHasMap);
+  vec3 broken = col * vec3(1.15, 0.7, 1.6) * 1.5 + vec3(0.05, 0.0, 0.09);
+  vec3 calm = col * vec3(1.0, 1.05, 1.2) * 1.8 + vec3(0.02, 0.04, 0.08);
+  gl_FragColor = vec4(mix(broken, calm, uStable), 1.0);
+  #include <colorspace_fragment>
 }`;
 
 // 遊戲核心：建立渲染、世界與所有系統，並驅動主迴圈與狀態機。
@@ -65,6 +63,16 @@ export class Game {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
+    // 環境光照：Poly Haven HDRI 經 PMREM 預濾波，讓金屬／冰／水晶有真實反射
+    if (ASSETS.env) {
+      try {
+        const pm = new THREE.PMREMGenerator(this.renderer);
+        this.envMap = pm.fromEquirectangular(ASSETS.env).texture;
+        pm.dispose();
+      } catch (err) {
+        console.warn('環境貼圖建立失敗', err);
+      }
+    }
     this.canvas = this.renderer.domElement;
     this.camera = new THREE.PerspectiveCamera(this.settings.get('fov'), 1, 0.1, 900);
     this.input = new Input(this.canvas, this.bus);
@@ -96,11 +104,15 @@ export class Game {
     scene.fog = new THREE.FogExp2(0x1a1230, 0.0075);
     const sky = new THREE.Mesh(
       new THREE.SphereGeometry(600, 32, 16),
-      new THREE.ShaderMaterial({ vertexShader: skyVS, fragmentShader: skyFS, uniforms: { uTime: { value: 0 }, uStable: { value: 0 } }, side: THREE.BackSide, depthWrite: false, fog: false })
+      new THREE.ShaderMaterial({ vertexShader: skyVS, fragmentShader: skyFS, uniforms: { uTime: { value: 0 }, uStable: { value: 0 }, uMap: { value: ASSETS.textures.sky || null }, uHasMap: { value: ASSETS.textures.sky ? 1 : 0 } }, side: THREE.BackSide, depthWrite: false, fog: false })
     );
     sky.renderOrder = -1;
     scene.add(sky);
     this.sky = sky;
+    if (this.envMap) {
+      scene.environment = this.envMap;
+      scene.environmentIntensity = 0.9;
+    }
     this.hemi = new THREE.HemisphereLight(0x9fb8ff, 0x2a1838, 0.9);
     scene.add(this.hemi);
     const sun = new THREE.DirectionalLight(0xffe8d0, 2.4);
@@ -326,13 +338,14 @@ export class Game {
 
   controls() {
     const i = this.input;
+    const tm = Math.hypot(i.moveX, i.moveY);
     return {
-      forward: (i.down('KeyW') || i.down('ArrowUp') ? 1 : 0) - (i.down('KeyS') || i.down('ArrowDown') ? 1 : 0),
-      strafe: (i.down('KeyD') || i.down('ArrowRight') ? 1 : 0) - (i.down('KeyA') || i.down('ArrowLeft') ? 1 : 0),
+      forward: (i.down('KeyW') || i.down('ArrowUp') ? 1 : 0) - (i.down('KeyS') || i.down('ArrowDown') ? 1 : 0) + i.moveY,
+      strafe: (i.down('KeyD') || i.down('ArrowRight') ? 1 : 0) - (i.down('KeyA') || i.down('ArrowLeft') ? 1 : 0) + i.moveX,
       jump: i.justPressed('Space'),
       jumpHeld: i.down('Space'),
       crouch: i.down('KeyC') || i.down('ControlLeft'),
-      sprint: i.down('ShiftLeft') || i.down('ShiftRight'),
+      sprint: i.down('ShiftLeft') || i.down('ShiftRight') || tm > 0.92,
     };
   }
 

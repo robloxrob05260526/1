@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import * as CANNON from 'cannon-es';
 import { clamp, lerp } from '../core/config.js';
+import { ASSETS, cloneModel } from '../core/Assets.js';
 
 const smooth = (a, b, x) => {
   const t = clamp((x - a) / (b - a), 0, 1);
@@ -126,6 +128,72 @@ export class Level {
     this.buildAltar();
     this.buildSandbox();
     this.buildDebris();
+    this.buildDecor();
+  }
+
+  /** 放置一個 Kenney 模型（CC0），縮放到指定高度，並加上簡單的靜態碰撞體。 */
+  placeModel(name, x, z, height, rotY = 0, collider = 0.5, yOff = 0) {
+    const m = cloneModel(name);
+    if (!m) return null;
+    const box = new THREE.Box3().setFromObject(m);
+    const s = height / Math.max(0.01, box.max.y - box.min.y);
+    m.scale.setScalar(s);
+    const y = this.ground(x, z) + yOff;
+    m.position.set(x, y - box.min.y * s, z);
+    m.rotation.y = rotY;
+    this.game.scene.add(m);
+    if (collider > 0) {
+      const w = ((box.max.x - box.min.x) * s) / 2;
+      const d = ((box.max.z - box.min.z) * s) / 2;
+      const body = new CANNON.Body({ mass: 0, type: CANNON.Body.STATIC });
+      body.addShape(new CANNON.Box(new CANNON.Vec3(Math.max(0.2, w * collider), height / 2, Math.max(0.2, d * collider))));
+      body.position.set(x, y + height / 2, z);
+      body.quaternion.setFromEuler(0, rotY, 0);
+      this.game.physics.world.addBody(body);
+    }
+    return m;
+  }
+
+  buildDecor() {
+    if (!Object.keys(ASSETS.models).length) return;
+    // 中央廣場外圈的遺跡石柱（避開通往各試煉區的道路）
+    const roads = [0, Math.PI / 2, Math.PI, -Math.PI / 2, Math.atan2(62, 42)];
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + 0.2;
+      const nearRoad = roads.some((r) => Math.abs(Math.atan2(Math.sin(a - r), Math.cos(a - r))) < 0.22);
+      if (nearRoad) continue;
+      const r = 27 + (i % 3) * 1.5;
+      this.placeModel(i % 3 === 1 ? 'column-damaged' : 'column', Math.cos(a) * r, Math.sin(a) * r, i % 3 === 1 ? 4.2 : 6.5, a, 0.7);
+    }
+    // 各試煉入口的雕像與旗幟
+    for (const k of ['cliff', 'vault', 'bridge', 'chamber']) {
+      const c = AREAS[k].center;
+      const dir = new THREE.Vector3(c.x, 0, c.z).normalize();
+      const side = new THREE.Vector3(-dir.z, 0, dir.x);
+      const base = dir.clone().multiplyScalar(k === 'bridge' ? 34 : 44);
+      const rot = Math.atan2(-dir.x, -dir.z);
+      for (const sgn of [-1, 1]) {
+        const p = base.clone().addScaledVector(side, sgn * 5.5);
+        this.placeModel('statue', p.x, p.z, 4.5, rot, 0.6);
+        const b = base.clone().addScaledVector(side, sgn * 8).addScaledVector(dir, 1.5);
+        this.placeModel('banner', b.x, b.z, 5, rot, 0.3);
+      }
+    }
+    // 湖邊與外圍的樹
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      const x = LAKE.x + Math.cos(a) * 17;
+      const z = LAKE.z + Math.sin(a) * 17;
+      if (Math.hypot(x - 42, z - 62) < 12) continue;
+      this.placeModel('tree', x, z, 5 + (i % 3), a, 0.25);
+    }
+    for (const [x, z] of [[-40, 30], [-52, -36], [36, -44], [-30, 58], [58, -30], [-60, 12]]) this.placeModel('tree', x, z, 6, x * 0.1, 0.25);
+    // 祭壇旁的獎盃與天秤遺跡
+    this.placeModel('trophy', AREAS.altar.center.x - 6, AREAS.altar.center.z + 6, 1.6, 0.6, 0.6);
+    // 密室前的城牆與拱門
+    const ch = AREAS.chamber.center;
+    this.placeModel('wall-gate', ch.x + 16, ch.z - 9, 4.5, Math.PI / 2, 0.9);
+    this.placeModel('wall', ch.x + 16, ch.z + 9, 4.5, Math.PI / 2, 0.9);
   }
 
   // ---------- 水 ----------
@@ -515,8 +583,9 @@ export class Level {
   buildDebris() {
     // 漂浮在空中的崩壞碎石（純裝飾，使用 InstancedMesh 降低繪製成本）
     const count = 120;
-    const geo = new THREE.IcosahedronGeometry(1, 0);
-    const mat = new THREE.MeshStandardMaterial({ color: 0x5a6378, roughness: 0.9, flatShading: true });
+    const geo = new THREE.IcosahedronGeometry(1, ASSETS.textures.rock ? 1 : 0);
+    const rock = ASSETS.textures.rock;
+    const mat = new THREE.MeshStandardMaterial({ color: rock ? 0x8a8fa0 : 0x5a6378, roughness: 0.9, flatShading: !rock, map: rock || null, normalMap: ASSETS.textures.rockN || null });
     const inst = new THREE.InstancedMesh(geo, mat, count);
     const m = new THREE.Matrix4();
     this.debris = [];

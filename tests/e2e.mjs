@@ -35,12 +35,16 @@ const ev = (fn, arg) => page.evaluate(fn, arg);
 const shot = (name) => page.screenshot({ path: `${OUT}/${name}.png` });
 
 // 讓角色面向目標並按住 W 走過去（真實的鍵盤輸入與物理移動）
+// timeout 以「遊戲內模擬時間」計算（毫秒），畫面較慢時不會提早放棄；另設真實時間上限避免卡死。
 async function walkTo(x, z, { timeout = 20000, near = 1.2, sprint = true } = {}) {
   const t0 = Date.now();
+  const s0 = await ev(() => window.__RE.elapsed);
   if (sprint) await page.keyboard.down('ShiftLeft');
   await page.keyboard.down('KeyW');
   let d = Infinity;
-  while (Date.now() - t0 < timeout) {
+  while (Date.now() - t0 < timeout * 5) {
+    const se = await ev(() => window.__RE.elapsed);
+    if ((se - s0) * 1000 > timeout) break;
     d = await ev(
       ([x, z]) => {
         const g = window.__RE;
@@ -59,7 +63,7 @@ async function walkTo(x, z, { timeout = 20000, near = 1.2, sprint = true } = {})
   }
   await page.keyboard.up('KeyW');
   if (sprint) await page.keyboard.up('ShiftLeft');
-  await sleep(300);
+  await simWait(0.3);
   return d;
 }
 
@@ -83,11 +87,12 @@ try {
   await simWait(1.5);
   await page.keyboard.up('KeyW');
   const p1 = await playerPos();
+  // 跳躍：記錄起跳後 0.8 秒（模擬時間）內的最高點
+  const jumpPeak = ev(() => new Promise((r) => { const g = window.__RE; const t0 = g.elapsed; let m = -1e9; const f = () => { m = Math.max(m, g.player.position.y); if (g.elapsed - t0 > 0.8) r(m); else requestAnimationFrame(f); }; f(); }));
   await page.keyboard.press('Space');
-  await simWait(0.2);
-  const p2 = await playerPos();
-  await simWait(1.2);
-  const grounded = await ev(() => window.__RE.player.grounded);
+  const p2 = { y: await jumpPeak };
+  // 落地：起跳後 2 秒（模擬時間）內回到地面
+  const grounded = await ev(() => new Promise((r) => { const g = window.__RE; const t0 = g.elapsed; const f = () => (g.player.grounded && g.elapsed - t0 > 0.3 ? r(true) : g.elapsed - t0 > 2 ? r(false) : setTimeout(f, 30)); f(); }));
   const moved = Math.hypot(p1.x - p0.x, p1.z - p0.z);
   record(1, '玩家能否正常進入遊戲並移動', s0 === 'playing' && moved > 4 && p2.y > p1.y + 0.3 && grounded, `狀態 ${s0}，W 鍵（模擬時間 1.5 秒）移動 ${moved.toFixed(1)} m，跳躍上升 ${(p2.y - p1.y).toFixed(2)} m，落地判定 ${grounded}`);
   await shot('03-moving');
@@ -192,11 +197,13 @@ try {
     g.rules.add({ conds: [{ type: 'material', value: 'wood' }], effect: { type: 'mass', value: 5 } });
     const blueSphere = g.objects.entities.find((e) => e.name === '藍色球體');
     const crate = g.objects.entities.find((e) => e.name === '木箱');
-    const y0 = blueSphere.body.position.y;
+    // 量測所有藍色動態物體中上升最多的（單一物體可能剛好被其他物體壓住）
+    const blues = g.objects.entities.filter((e) => e.props.color === 'blue' && e.isDynamic && !e.frozen);
+    const y0s = blues.map((e) => e.body.position.y);
     await window.__waitSim(2.5);
     const res = {
       rules: g.rules.rules.length,
-      blueRise: blueSphere.body.position.y - y0,
+      blueRise: Math.max(...blues.map((e, i) => e.body.position.y - y0s[i])),
       bounce: crate.body.material.restitution,
       crateMass: crate.body.mass,
       crateBase: crate.props.mass,
@@ -296,15 +303,20 @@ try {
   // ---------- 6. 五個碎片任務 ----------
   // 以全新的世界進行一次完整流程（前面的測試改變了全域重力，物體已被推離原位）
   await ev(() => window.__RE.ui.startGame('normal'));
-  await sleep(2000);
+  await simWait(2.0);
   // 6-1 重力懸崖：用重力工具點擊牆面，沿牆走上去
   await teleportPlayer(0, null, -64);
+  await page.mouse.move(720, 450); // 先把滑鼠移到點擊位置，避免點擊時的位移轉動鏡頭
+  await simWait(0.2);
+  await ev(() => window.__RE.input.consumeMouse());
   await ev(() => { const g = window.__RE; g.camRig.yaw = 0; g.camRig.pitch = 0.05; g.manip.setMode('gravity'); });
-  await sleep(600);
+  await simWait(0.6);
   const aimInfo = await ev(() => { const h = window.__RE.manip.aim(); return h && { n: h.normal.toArray().map((v) => +v.toFixed(2)), name: h.entity?.name }; });
   await page.mouse.click(720, 450); // 真實的滑鼠左鍵：重力指向瞄準的牆面
-  await sleep(1500);
+  await simWait(1.5); // 以遊戲內時間等待鏡頭轉向完成（畫面較重時真實時間不可靠）
   const wallGrav = await ev(() => window.__RE.physics.globalGravity.toArray().map((v) => +v.toFixed(1)));
+  // 玩家站上牆面後，把視線轉向沿牆往上（新的重力框架下 yaw=0、pitch≈0）
+  await ev(() => { const g = window.__RE; g.input.consumeMouse(); g.camRig.yaw = 0; g.camRig.pitch = 0.05; });
   await page.keyboard.down('KeyW');
   // 按住 W 沿牆往上走；一越過頂緣（如同玩家看到頂面時）立刻對頂面使用重力工具
   const climbed = await ev(() => new Promise((resolve) => {
@@ -326,16 +338,16 @@ try {
   await shot('06-wallwalk');
   await simWait(1.2);
   await walkTo(0, -78, { timeout: 8000, near: 0.8, sprint: false });
-  await sleep(500);
+  await simWait(0.5);
   const s1 = await shardCollected(1);
   const dbg1 = await ev(() => { const g = window.__RE; return `state=${g.state} up=${g.player.up.toArray().map((v) => v.toFixed(2))} camUp=${g.camRig.up.toArray().map((v) => v.toFixed(2))} fwd=${g.camRig.forward.toArray().map((v) => v.toFixed(2))} locked=${g.input.locked} cursor=${g.ui.cursorMode}`; });
   record('6-1', '碎片 1「重力懸崖」', s1, `${s1 ? '' : '[' + dbg1 + '] '}瞄準 ${aimInfo?.name} 法線 ${JSON.stringify(aimInfo?.n)}，滑鼠點擊後重力 ${JSON.stringify(wallGrav)}，沿牆爬升至 y=${climbed.toFixed(1)} 後對頂面切換重力，${s1 ? '已取得碎片' : '未取得'}`);
   await ev(() => window.__RE.manip.modes.find((m) => m.id === 'gravity').key('KeyU'));
-  await sleep(800);
+  await simWait(0.8);
 
   // 6-2 能量金庫：吸收水晶能量、對水晶發射脈衝引發連鎖、注入接收塔
   await teleportPlayer(58, null, 0);
-  await sleep(800);
+  await simWait(0.8);
   const vault = await ev(async () => {
     const g = window.__RE;
     const V = g.player.up.constructor;
@@ -372,7 +384,7 @@ try {
 
   // 6-3 斷裂之橋：用時間工具暫停（鎖定）每塊木板，再走過去
   await teleportPlayer(0, null, 50);
-  await sleep(600);
+  await simWait(0.6);
   const locked = await ev(() => {
     const g = window.__RE;
     g.manip.setMode('time');
@@ -380,16 +392,18 @@ try {
     for (const p of planks) g.manip.mode.primary({ entity: p, point: p.mesh.position.clone() });
     return planks.filter((p) => p.frozen && !p.userData.puzzleHold).length;
   });
+  await ev(() => { const g = window.__RE; window.__trace = []; let last = 0; const f = () => { if (g.elapsed - last > 0.3) { last = g.elapsed; const q = g.player.position; window.__trace.push([q.x, q.y, q.z].map((v) => +v.toFixed(1)).join(',')); } if (window.__trace.length < 80) requestAnimationFrame(f); }; f(); });
   await walkTo(0, 76, { timeout: 15000, near: 1, sprint: false });
   await walkTo(0, 88, { timeout: 8000, near: 0.8, sprint: false });
   const s3 = await shardCollected(3);
+  if (!s3) console.log('bridge trace', await ev(() => window.__trace.join(' | ')));
   const bridgeState = await ev(() => window.__RE.level.bridge.map((p) => +p.body.position.y.toFixed(1)));
   record('6-3', '碎片 3「斷裂之橋」', locked === 9 && s3, `時間鎖定 ${locked}/9 塊木板，木板高度 ${JSON.stringify(bridgeState)}，${s3 ? '走過橋取得碎片' : '未取得'}`);
   await shot('08-bridge');
 
   // 6-4 封閉密室：傳送門 B 穿過相位玻璃投射到密室地板，A 放在外面地上，走進 A
   await teleportPlayer(-62, null, 0);
-  await sleep(600);
+  await simWait(0.6);
   const portal = await ev(async () => {
     const g = window.__RE;
     const V = g.player.up.constructor;
@@ -407,7 +421,7 @@ try {
     return { hit: hit && { p: hit.point.toArray().map((v) => +v.toFixed(1)), n: hit.normal.toArray().map((v) => +v.toFixed(2)), name: hit.entity?.name || (hit.terrain ? '地形' : '?') } };
   });
   await page.mouse.click(720, 450, { button: 'right' }); // 右鍵：傳送門 B
-  await sleep(300);
+  await simWait(0.3);
   const pB = await ev(() => { const p = window.__RE.space.activePair?.b; return p && p.pos.toArray().map((v) => +v.toFixed(1)); });
   // 傳送門 A：放在腳前的地面
   await ev(() => {
@@ -419,7 +433,7 @@ try {
   });
   const pA = await ev(() => window.__RE.space.activePair.a.pos.toArray());
   await walkTo(pA[0], pA[2], { timeout: 6000, near: 0.3, sprint: false });
-  await sleep(1500);
+  await simWait(1.5);
   const s4 = await shardCollected(4);
   const inside = await playerPos();
   record('6-4', '碎片 4「封閉密室」', !!pB && s4, `穿透相位玻璃瞄準 ${JSON.stringify(portal.hit)}，傳送門 B 位置 ${JSON.stringify(pB)}，走入傳送門 A 後位於 (${inside.x.toFixed(1)}, ${inside.y.toFixed(1)}, ${inside.z.toFixed(1)})，${s4 ? '取得碎片' : '未取得'}`);
@@ -427,7 +441,7 @@ try {
 
   // 6-5 天秤祭壇：把木箱重量改成 1300 kg（屬性編輯），抓起放到壓力板
   await teleportPlayer(32, null, 58);
-  await sleep(600);
+  await simWait(0.6);
   const altar = await ev(async () => {
     const g = window.__RE;
     const t = g.manip;
@@ -458,9 +472,11 @@ try {
   await walkTo(0, 5.5, { timeout: 6000, near: 0.6, sprint: false });
   const prompt = await ev(() => !document.querySelector('.interact-prompt').classList.contains('hidden'));
   await page.keyboard.press('KeyF');
-  await sleep(3000);
+  await simWait(3);
   await shot('11-activation');
-  await sleep(3500);
+  // 修復動畫以遊戲內時間計算，等到進入結算（最多 12 秒模擬時間）
+  await ev(() => new Promise((r) => { const g = window.__RE; const t0 = g.elapsed; const f = () => (g.state === 'victory' || g.elapsed - t0 > 12 ? r() : setTimeout(f, 50)); f(); }));
+  await sleep(800);
   const vic = await ev(() => ({ state: window.__RE.state, shown: !document.querySelector('#victory').classList.contains('hidden'), rank: document.querySelector('.rank').textContent, unlocked: window.__RE.settings.isUnlocked('hard') }));
   await shot('12-victory');
   record(7, '能否正常啟動能源塔並完成遊戲', vic.state === 'victory' && vic.shown, `互動提示 ${prompt}，按 F 後狀態 ${vic.state}、結算畫面 ${vic.shown}、評價 ${vic.rank}、解鎖困難難度 ${vic.unlocked}`);

@@ -24,6 +24,7 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "@iconify-json/game-icons": "^1.2.4",
     "vite": "^8.4.2"
   },
   "private": true,

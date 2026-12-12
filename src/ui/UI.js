@@ -4,6 +4,9 @@ import { renderControls, el, esc } from './Controls.js';
 import { PropertyPanel } from './PropertyPanel.js';
 import { RuleEditor } from './RuleEditor.js';
 import { dirName } from '../manip/modes/shared.js';
+import { icon } from './icons.js';
+import { MODE_ACTIONS } from './modeActions.js';
+import { TouchControls } from './TouchControls.js';
 
 const fmtTime = (s) => {
   s = Math.max(0, Math.floor(s));
@@ -29,17 +32,32 @@ const HELP_HTML = `
       <dt>7 規則</dt><dd>組合「條件 → 效果」創造新的世界規則，並可存成組合</dd>
     </dl>
   </section>
+  <section><h3>觸控操作（手機／平板）</h3>
+    <dl><dt>左半邊拖曳</dt><dd>虛擬搖桿移動（推到底＝衝刺）</dd><dt>右半邊拖曳</dt><dd>轉動視角</dd><dt>輕點畫面</dt><dd>對準星執行主要動作</dd><dt>右下按鈕</dt><dd>跳躍、主要／次要動作，上方一排是目前模式的專屬動作</dd><dt>右上按鈕</dt><dd>任務、操控面板、暫停</dd></dl>
+  </section>
   <section><h3>目標</h3>
     <p>世界中央的能源塔正在崩壞。前往北、東、南、西、東南五個試煉區，運用操控能力取得 5 個現實碎片，再回到能源塔按 F 完成修復。每個試煉都有多種解法——自由組合你的能力。</p>
   </section>
 </div>`;
 
 // 所有畫面與 HUD。UI 只透過 game 的公開方法與事件溝通。
+// 版面為響應式：桌機（滑鼠＋鍵盤）與觸控裝置（手機／平板，橫向）各有適合的配置。
+const isTouchDevice = () => {
+  try {
+    return window.matchMedia('(pointer: coarse)').matches || (navigator.maxTouchPoints > 0 && !window.matchMedia('(pointer: fine)').matches);
+  } catch {
+    return false;
+  }
+};
+
 export class UI {
   constructor(root, game) {
     this.root = root;
     this.game = game;
     this.cursorMode = false;
+    this.dockOpen = false;
+    this.dockTab = 'manip';
+    this.questOpen = false;
     this.expectUnlock = false;
     this.modal = null;
     this.toastTimer = 0;
@@ -47,14 +65,27 @@ export class UI {
     game.ui = this;
     root.innerHTML = this.template();
     this.$ = (s) => root.querySelector(s);
+    this.setTouch(isTouchDevice());
+    window.addEventListener('touchstart', () => !this.touch && this.setTouch(true), { passive: true, once: true });
     this.bindMenu();
     this.buildHUD();
     this.propPanel = new PropertyPanel(this.$('#prop-panel'), game);
     this.ruleEditor = new RuleEditor(this.$('#rule-editor'), game);
+    this.touchCtl = new TouchControls(this.$('#touch'), game, this);
     this.buildSettings();
     this.bindEvents();
     this.show('menu');
     this.rebuildManipPanel();
+  }
+
+  setTouch(on) {
+    this.touch = on;
+    this.game.input.touch = on;
+    document.body.classList.toggle('touch', on);
+    if (on && this.game.settings.get('quality') === 'high' && !this.game.settings._touchTuned) {
+      this.game.settings._touchTuned = true;
+      this.game.settings.set('quality', 'low');
+    }
   }
 
   template() {
@@ -63,62 +94,80 @@ export class UI {
       <div class="menu-inner">
         <div class="logo" data-text="REALITY ERROR">REALITY ERROR</div>
         <div class="logo-sub">失控現實</div>
-        <p class="tagline">改寫物理、重塑地形、扭曲時空——在崩壞中修復世界。</p>
+        <p class="tagline">改寫物理、重塑地形、扭曲時空，在崩壞中修復世界。</p>
         <nav class="menu-nav">
-          <button class="menu-btn primary" data-act="start"><span>開始遊戲</span><small>選擇世界難度</small></button>
-          <button class="menu-btn" data-act="help"><span>操作說明</span><small>按鍵與操控模式</small></button>
-          <button class="menu-btn" data-act="settings"><span>設定</span><small>畫質、音量、操作</small></button>
+          <button class="menu-btn primary" data-act="start">${icon('play')}<span>開始遊戲<small>選擇世界難度</small></span></button>
+          <button class="menu-btn" data-act="help">${icon('help')}<span>操作說明<small>按鍵、觸控與操控模式</small></span></button>
+          <button class="menu-btn" data-act="settings">${icon('settings')}<span>設定<small>畫質、音量、操作</small></span></button>
+          <button class="menu-btn fs-btn" data-act="fullscreen">${icon('fullscreen')}<span>全螢幕<small>手機建議開啟</small></span></button>
         </nav>
-        <div class="menu-foot">v1.0 ・ 原創作品 ・ 建議使用滑鼠與鍵盤遊玩</div>
+        <div class="menu-foot">v1.1・原創作品・支援鍵盤滑鼠與觸控</div>
       </div>
     </div>
     <div id="difficulty" class="screen menu">
-      <div class="menu-inner">
+      <div class="menu-inner wide">
         <h1 class="screen-title">選擇世界</h1>
         <div class="diff-cards"></div>
         <div class="btn-row center"><button class="btn ghost" data-act="back">返回</button></div>
       </div>
     </div>
     <div id="hud" class="hidden">
-      <div class="quest-tracker glass">
-        <div class="qt-head"><span class="qt-label">任務</span><span class="qt-diff"></span><span class="qt-timer"></span></div>
-        <div class="qt-title"></div>
-        <div class="qt-pips"></div>
-        <div class="qt-detail"></div>
-        <div class="qt-hint"></div>
-        <div class="qt-keys">J 詳細任務・Tab 操控面板</div>
+      <div id="touch"></div>
+      <div class="hud-tl">
+        <button class="quest-card" data-act="quest-toggle">
+          <div class="qc-head"><span class="qc-label">${icon('quest')}任務</span><span class="qc-diff"></span><span class="qc-timer"></span></div>
+          <div class="qc-title"></div>
+          <div class="qc-pips"></div>
+          <div class="qc-more">
+            <div class="qc-detail"></div>
+            <div class="qc-hint"></div>
+          </div>
+        </button>
       </div>
-      <div class="status glass">
-        <div class="stat-row"><span>能量</span><div class="bar energy"><i></i></div><b class="energy-val"></b></div>
-        <div class="stat-row"><span>重力</span><div class="grav-ind"><i></i></div><b class="grav-val"></b></div>
-        <div class="stat-row"><span>時間</span><b class="time-val"></b></div>
-        <div class="stat-row rules-row"><span>規則</span><b class="rules-val"></b></div>
+      <div class="hud-tr">
+        <div class="stats">
+          <div class="chip chip-energy" title="能量">${icon('energy')}<div class="bar"><i></i></div><b class="energy-val"></b></div>
+          <div class="chip" title="重力">${icon('gravity')}<span class="grav-ind"><i></i></span><b class="grav-val"></b></div>
+          <div class="chip" title="時間">${icon('time')}<b class="time-val"></b></div>
+          <div class="chip" title="生效中的規則">${icon('rules')}<b class="rules-val"></b></div>
+        </div>
+        <div class="hud-btns">
+          <button class="hbtn" data-act="quest" title="任務進度 (J)">${icon('quest')}</button>
+          <button class="hbtn" data-act="dock" title="操控面板 (Tab)">${icon('panel')}</button>
+          <button class="hbtn" data-act="pause" title="暫停 (Esc)">${icon('pause')}</button>
+        </div>
       </div>
       <div class="fps hidden"></div>
       <div class="crosshair"><i></i></div>
       <div class="target-label"></div>
       <div class="interact-prompt hidden"></div>
-      <div class="waypoint"><div class="wp-icon"></div><div class="wp-dist"></div></div>
+      <div class="waypoint"><div class="wp-icon">${icon('shard')}</div><div class="wp-dist"></div></div>
       <div class="toasts"></div>
-      <div class="tx-bar hidden glass"><span class="tx-label"></span><button class="btn primary tx-ok">確認</button><button class="btn tx-cancel">取消</button></div>
-      <div class="mode-hints"></div>
-      <div class="toolbar glass"></div>
-      <div class="cursor-hint">Tab 開啟操控面板</div>
-      <div class="rewind-overlay"></div>
+      <div class="tx-bar hidden"><span class="tx-label"></span><button class="btn primary tx-ok">${icon('check')}確認</button><button class="btn tx-cancel">${icon('cancel')}取消</button></div>
+      <div class="key-hints"></div>
+      <div class="toolbar"></div>
+      <div class="rewind-overlay"><span>${icon('rewind')}時間倒流</span></div>
       <div class="glitch-overlay"></div>
     </div>
-    <aside id="manip-panel" class="side-panel left glass hidden">
-      <header><div class="panel-title">世界操控</div><div class="mode-tabs"></div></header>
-      <div class="panel-body"></div>
-    </aside>
-    <aside id="prop-panel" class="side-panel right glass hidden">
-      <header><div class="panel-title">物體屬性</div></header>
-      <div class="panel-body"></div>
+    <aside id="dock" class="hidden">
+      <div class="dock-tabs">
+        <button class="dock-tab" data-tab="manip">${icon('panel')}世界操控</button>
+        <button class="dock-tab" data-tab="prop">${icon('mode-object')}物體屬性</button>
+        <button class="icon-btn" data-act="dock" title="關閉 (Tab)">${icon('cancel')}</button>
+      </div>
+      <section id="manip-panel" class="side-panel">
+        <header><div class="panel-title">世界操控</div><div class="mode-tabs"></div></header>
+        <div class="panel-body"></div>
+      </section>
+      <section id="prop-panel" class="side-panel">
+        <header><div class="panel-title">物體屬性</div></header>
+        <div class="panel-body"></div>
+      </section>
     </aside>
     <div id="rule-editor" class="modal hidden"></div>
     <div id="quest-panel" class="modal hidden">
       <div class="modal-card">
-        <header class="modal-head"><div><h2>任務進度</h2><p class="qp-sub"></p></div><button class="icon-btn close" data-close>✕</button></header>
+        <header class="modal-head"><div><h2>任務進度</h2><p class="qp-sub"></p></div><button class="icon-btn close" data-close>${icon('cancel')}</button></header>
         <div class="qp-list"></div>
       </div>
     </div>
@@ -126,31 +175,31 @@ export class UI {
       <div class="modal-card narrow pause-card">
         <h2>已暫停</h2>
         <nav class="menu-nav">
-          <button class="menu-btn primary" data-act="resume"><span>繼續遊戲</span></button>
-          <button class="menu-btn" data-act="help"><span>操作說明</span></button>
-          <button class="menu-btn" data-act="settings"><span>設定</span></button>
-          <button class="menu-btn" data-act="unstuck"><span>回到安全位置</span></button>
-          <button class="menu-btn" data-act="restart"><span>重新開始</span></button>
-          <button class="menu-btn" data-act="menu"><span>回到主選單</span></button>
+          <button class="menu-btn primary" data-act="resume">${icon('play')}<span>繼續遊戲</span></button>
+          <button class="menu-btn" data-act="help">${icon('help')}<span>操作說明</span></button>
+          <button class="menu-btn" data-act="settings">${icon('settings')}<span>設定</span></button>
+          <button class="menu-btn" data-act="unstuck">${icon('unstuck')}<span>回到安全位置</span></button>
+          <button class="menu-btn" data-act="restart">${icon('restart')}<span>重新開始</span></button>
+          <button class="menu-btn" data-act="menu">${icon('exit')}<span>回到主選單</span></button>
         </nav>
       </div>
     </div>
     <div id="settings" class="modal hidden">
       <div class="modal-card">
-        <header class="modal-head"><div><h2>設定</h2><p>設定會自動儲存</p></div><button class="icon-btn close" data-close>✕</button></header>
+        <header class="modal-head"><div><h2>設定</h2><p>設定會自動儲存</p></div><button class="icon-btn close" data-close>${icon('cancel')}</button></header>
         <div class="settings-body"></div>
         <div class="btn-row"><button class="btn" data-act="reset-settings">恢復預設</button><button class="btn primary" data-close>完成</button></div>
       </div>
     </div>
     <div id="help" class="modal hidden">
       <div class="modal-card wide">
-        <header class="modal-head"><div><h2>操作說明</h2><p>所有操控都會真實改變物理，而且可以互相組合。</p></div><button class="icon-btn close" data-close>✕</button></header>
+        <header class="modal-head"><div><h2>操作說明</h2><p>所有操控都會真實改變物理，而且可以互相組合。</p></div><button class="icon-btn close" data-close>${icon('cancel')}</button></header>
         ${HELP_HTML}
       </div>
     </div>
     <div id="victory" class="screen result hidden">
       <div class="result-inner">
-        <div class="result-kicker">能源塔修復完成</div>
+        <div class="result-kicker">${icon('tower')}能源塔修復完成</div>
         <h1 class="result-title">現實已恢復穩定</h1>
         <div class="rank"></div>
         <div class="result-stats"></div>
@@ -166,6 +215,7 @@ export class UI {
         <div class="btn-row center"><button class="btn primary" data-act="retry">再試一次</button><button class="btn" data-act="menu">回到主選單</button></div>
       </div>
     </div>
+    <div class="rotate-hint">${icon('restart')}<b>請將裝置轉為橫向</b><small>REALITY ERROR 需要橫向畫面遊玩</small></div>
     <div id="loading" class="screen hidden"><div class="spinner"></div></div>`;
   }
 
@@ -177,6 +227,7 @@ export class UI {
     if (!inGame) {
       this.setCursorMode(false, true);
       this.closeAllModals();
+      this.touchCtl?.reset();
     }
     if (id === 'difficulty') this.renderDifficulty();
   }
@@ -248,6 +299,26 @@ export class UI {
           this.game.toMenu();
           this.show('menu');
           break;
+        case 'fullscreen':
+          this.toggleFullscreen();
+          break;
+        case 'quest-toggle':
+          this.questOpen = !this.questOpen;
+          this.$('.quest-card').classList.toggle('open', this.questOpen);
+          break;
+        case 'quest':
+          if (this.topModal() === 'quest-panel') this.closeModal('quest-panel');
+          else {
+            this.renderQuestPanel();
+            this.openModal('quest-panel');
+          }
+          break;
+        case 'dock':
+          this.setCursorMode(!this.dockOpen);
+          break;
+        case 'pause':
+          this.pauseGame();
+          break;
         case 'reset-settings':
           this.game.settings.reset();
           this.buildSettings();
@@ -255,6 +326,10 @@ export class UI {
         default:
           break;
       }
+    });
+    this.root.addEventListener('click', (e) => {
+      const t = e.target.closest('.dock-tab');
+      if (t) this.setDockTab(t.dataset.tab);
     });
     this.root.addEventListener('mouseover', (e) => {
       if (e.target.closest('.menu-btn, .diff-card')) this.game.bus.emit('sfx', 'hover');
@@ -274,7 +349,7 @@ export class UI {
         <div class="dc-name">${esc(d.name)}</div>
         <div class="dc-desc">${esc(d.desc)}</div>
         <div class="dc-meta">${d.timeLimit ? `限時 ${d.timeLimit / 60} 分鐘` : '無時間限制'}・${d.glitchInterval ? `每 ${d.glitchInterval} 秒故障` : '無故障'}</div>
-        <div class="dc-status">${!unlocked ? '🔒 通關上一難度後解鎖' : cleared ? `✓ 已通關${best ? `・最佳 ${fmtTime(best)}` : ''}` : '未通關'}</div>`;
+        <div class="dc-status">${!unlocked ? `${icon('lock')}通關上一難度後解鎖` : cleared ? `${icon('check')}已通關${best ? `・最佳 ${fmtTime(best)}` : ''}` : '未通關'}</div>`;
       card.addEventListener('click', () => {
         if (!unlocked) {
           this.game.bus.emit('sfx', 'error');
@@ -307,22 +382,45 @@ export class UI {
     this.game.input.requestLock();
   }
 
+  /** 開關操控面板。桌機：同時切換游標模式（解除指標鎖定）；觸控：只開關面板。 */
   setCursorMode(on, silent = false) {
-    this.cursorMode = on;
-    document.body.classList.toggle('cursor-mode', on);
-    this.$('#manip-panel').classList.toggle('hidden', !on);
-    this.$('#prop-panel').classList.toggle('hidden', !on);
-    if (on) {
+    this.dockOpen = on;
+    this.cursorMode = on && !this.touch;
+    document.body.classList.toggle('cursor-mode', this.cursorMode);
+    document.body.classList.toggle('dock-open', on);
+    this.$('#dock').classList.toggle('hidden', !on);
+    if (on) this.setDockTab(this.dockTab);
+    if (this.cursorMode) {
       this.expectUnlock = true;
       this.game.input.exitLock();
       setTimeout(() => (this.expectUnlock = false), 300);
-    } else if (!silent && this.game.isPlaying()) this.requestLock();
+    } else if (!on && !silent && this.game.isPlaying()) this.requestLock();
     if (!silent) this.game.bus.emit('sfx', 'click');
+  }
+
+  setDockTab(tab) {
+    this.dockTab = tab;
+    for (const b of this.root.querySelectorAll('.dock-tab')) b.classList.toggle('active', b.dataset.tab === tab);
+    this.$('#manip-panel').classList.toggle('inactive', tab !== 'manip');
+    this.$('#prop-panel').classList.toggle('inactive', tab !== 'prop');
+  }
+
+  toggleFullscreen() {
+    try {
+      if (document.fullscreenElement) document.exitFullscreen?.();
+      else {
+        const p = document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
+        if (p && p.then) p.then(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => this.toast({ text: '此瀏覽器不允許全螢幕', kind: 'warn' }));
+        else if (!p) this.toast({ text: '此瀏覽器不支援全螢幕', kind: 'warn' });
+      }
+    } catch {
+      this.toast({ text: '此瀏覽器不允許全螢幕', kind: 'warn' });
+    }
   }
 
   openRuleEditor() {
     if (!this.game.isPlaying()) return;
-    if (!this.cursorMode) this.setCursorMode(true);
+    if (!this.cursorMode && !this.touch) this.setCursorMode(true);
     this.ruleEditor.renderBuilder();
     this.ruleEditor.renderRules();
     this.openModal('rule-editor');
@@ -339,7 +437,7 @@ export class UI {
       if (g.state === 'playing') {
         if (code === 'Tab') {
           if (this.topModal() === 'rule-editor') this.closeRuleEditor();
-          this.setCursorMode(!this.cursorMode);
+          this.setCursorMode(!this.dockOpen);
         } else if (code === 'Escape') {
           if (this.topModal()) this.closeModal(this.topModal());
           else this.pauseGame();
@@ -363,7 +461,7 @@ export class UI {
       if (!locked && was && g.state === 'playing' && !this.cursorMode && !this.expectUnlock) this.pauseGame();
     });
     this.game.canvas.addEventListener('click', () => {
-      if (g.state === 'playing' && !this.cursorMode && !g.input.locked) this.requestLock();
+      if (g.state === 'playing' && !this.cursorMode && !this.touch && !g.input.locked) this.requestLock();
     });
     g.bus.on('toast', (t) => this.toast(t));
     g.bus.on('mode:changed', () => this.rebuildManipPanel());
@@ -372,6 +470,9 @@ export class UI {
       this.renderPips();
     });
     g.bus.on('panel:refresh', () => this.rebuildManipPanel());
+    g.bus.on('selection:changed', (sel) => {
+      if (this.dockOpen && sel.length && g.manip.mode.id === 'object') this.setDockTab('prop');
+    });
     g.bus.on('panel:tick', () => {
       this.manipCtl?.refresh();
       this.propPanel.refresh();
@@ -415,19 +516,20 @@ export class UI {
     this.game.manip.modes.forEach((m, i) => {
       const b = el('button', 'tool-slot');
       b.dataset.mode = m.id;
+      b.title = `${i + 1} ${m.name}`;
       b.style.setProperty('--mc', '#' + m.color.toString(16).padStart(6, '0'));
-      b.innerHTML = `<kbd>${i + 1}</kbd><span class="glyph">${m.glyph}</span><span class="tname">${esc(m.name)}</span>`;
+      b.innerHTML = `<kbd>${i + 1}</kbd>${icon('mode-' + m.id)}<span class="tname">${esc(m.name)}</span>`;
       b.addEventListener('click', () => this.game.manip.setMode(m.id));
       tb.appendChild(b);
     });
   }
 
   renderPips() {
-    const wrap = this.$('.qt-pips');
+    const wrap = this.$('.qc-pips');
     if (!wrap) return;
     wrap.innerHTML = '';
     for (const s of this.game.quest.shards) {
-      const p = el('span', `pip${s.collected ? ' on' : ''}`);
+      const p = el('span', `pip${s.collected ? ' on' : ''}`, icon('shard'));
       p.style.setProperty('--c', '#' + s.color.toString(16).padStart(6, '0'));
       p.title = s.name;
       wrap.appendChild(p);
@@ -441,19 +543,28 @@ export class UI {
     const tabs = this.$('.mode-tabs');
     tabs.innerHTML = '';
     g.manip.modes.forEach((m, i) => {
-      const b = el('button', `mode-tab${m === mode ? ' active' : ''}`, `<span>${m.glyph}</span>`);
+      const b = el('button', `mode-tab${m === mode ? ' active' : ''}`, icon('mode-' + m.id));
       b.title = `${i + 1} ${m.name}`;
       b.style.setProperty('--mc', '#' + m.color.toString(16).padStart(6, '0'));
       b.addEventListener('click', () => g.manip.setMode(m.id));
       tabs.appendChild(b);
     });
-    this.$('#manip-panel .panel-title').innerHTML = `<span style="color:#${mode.color.toString(16).padStart(6, '0')}">${mode.glyph}</span> ${esc(mode.name)}操控`;
+    this.$('#manip-panel .panel-title').innerHTML = `<span class="pt-ico" style="color:#${mode.color.toString(16).padStart(6, '0')}">${icon('mode-' + mode.id)}</span>${esc(mode.name)}操控`;
     this.manipCtl = renderControls(this.$('#manip-panel .panel-body'), mode.controls(), g.bus);
     // 工具列高亮
     this.$('.toolbar')
       .querySelectorAll('.tool-slot')
       .forEach((b) => b.classList.toggle('active', b.dataset.mode === mode.id));
-    this.$('.mode-hints').innerHTML = mode.hints.map((h) => `<span>${esc(h)}</span>`).join('');
+    const def = MODE_ACTIONS[mode.id];
+    const rows = [];
+    if (def) {
+      rows.push(`<div class="kh"><kbd>左鍵</kbd><span>${esc(def.primary)}</span></div>`);
+      if (def.secondary) rows.push(`<div class="kh"><kbd>右鍵</kbd><span>${esc(def.secondary)}</span></div>`);
+      for (const a of def.actions) if (!a.touchOnly) rows.push(`<div class="kh"><kbd>${esc(a.kbd)}</kbd><span>${esc(a.label)}${a.hold ? '（按住）' : ''}</span></div>`);
+      if (mode.id === 'object') rows.push(`<div class="kh"><kbd>Shift</kbd><span>多選</span></div><div class="kh"><kbd>滾輪</kbd><span>抓取距離</span></div>`);
+      if (mode.id === 'terrain') rows.push(`<div class="kh"><kbd>滾輪</kbd><span>筆刷大小</span></div>`);
+    }
+    this.$('.key-hints').innerHTML = `<div class="kh-title" style="color:var(--mode)">${icon('mode-' + mode.id)}${esc(mode.name)}</div>` + rows.join('');
     document.documentElement.style.setProperty('--mode', '#' + mode.color.toString(16).padStart(6, '0'));
   }
 
@@ -476,11 +587,11 @@ export class UI {
       const row = el('div', `qp-item${s.collected ? ' done' : ''}`);
       row.style.setProperty('--c', '#' + s.color.toString(16).padStart(6, '0'));
       const d = s.collected ? '' : `${Math.round(s.entity.mesh.position.distanceTo(g.player.mesh.position))} m`;
-      row.innerHTML = `<div class="qp-gem"></div><div class="qp-text"><b>${esc(s.name)}</b><small>${esc(s.area)}${d ? '・距離 ' + d : ''}</small><p>${s.collected ? '已取得' : esc(s.hint)}</p></div><div class="qp-state">${s.collected ? '✓' : '未取得'}</div>`;
+      row.innerHTML = `<div class="qp-gem">${icon('shard')}</div><div class="qp-text"><b>${esc(s.name)}</b><small>${esc(s.area)}${d ? '・距離 ' + d : ''}</small><p>${s.collected ? '已取得' : esc(s.hint)}</p></div><div class="qp-state">${s.collected ? icon('check') : '未取得'}</div>`;
       list.appendChild(row);
     }
     const tower = el('div', `qp-item tower${q.state === 'done' ? ' done' : ''}`);
-    tower.innerHTML = `<div class="qp-gem"></div><div class="qp-text"><b>修復能源塔</b><small>世界中央</small><p>${q.state === 'collect' ? '收集全部 5 個碎片後，回到能源塔範圍內按 F。' : q.state === 'return' ? '碎片已齊！回到能源塔按 F 修復。' : '修復中／已完成'}</p></div><div class="qp-state">${q.state === 'done' ? '✓' : '—'}</div>`;
+    tower.innerHTML = `<div class="qp-gem">${icon('tower')}</div><div class="qp-text"><b>修復能源塔</b><small>世界中央</small><p>${q.state === 'collect' ? '收集全部 5 個碎片後，回到能源塔範圍內按 F。' : q.state === 'return' ? '碎片已齊！回到能源塔按 F 修復。' : '修復中／已完成'}</p></div><div class="qp-state">${q.state === 'done' ? icon('check') : ''}</div>`;
     list.appendChild(tower);
   }
 
@@ -553,7 +664,7 @@ export class UI {
     const p = g.player;
     // 能量
     const ep = (p.energy / CONFIG.player.maxEnergy) * 100;
-    this.$('.bar.energy i').style.width = `${ep}%`;
+    this.$('.chip-energy .bar i').style.width = `${ep}%`;
     this.$('.energy-val').textContent = Math.floor(p.energy);
     // 重力（相對鏡頭的方向）
     const gv = g.physics.gravityAt(new THREE.Vector3(p.position.x, p.position.y, p.position.z));
@@ -562,22 +673,26 @@ export class UI {
     const ang = Math.atan2(local.x, -local.y);
     this.$('.grav-ind i').style.transform = `rotate(${ang}rad)`;
     this.$('.grav-ind').classList.toggle('zero', gv.length() < 0.5);
-    this.$('.time-val').textContent = `世界 ×${g.time.globalScale.toFixed(2)}${g.time.rewinding ? '・倒流中' : ''}`;
-    this.$('.rules-val').textContent = `${g.rules.rules.filter((r) => r.enabled).length} 條生效`;
+    this.$('.time-val').textContent = `×${g.time.globalScale.toFixed(2)}${g.time.rewinding ? ' 倒流' : ''}`;
+    this.$('.rules-val').textContent = `${g.rules.rules.filter((r) => r.enabled).length}`;
     // 任務
     const obj = g.quest.objective();
-    this.$('.qt-title').textContent = obj.title;
-    this.$('.qt-detail').textContent = obj.detail || '';
-    this.$('.qt-hint').textContent = obj.hint || '';
-    this.$('.qt-diff').textContent = g.difficulty.name;
+    this.setText('.qc-title', obj.title);
+    this.setText('.qc-detail', obj.detail || '');
+    this.setText('.qc-hint', obj.hint || '');
+    this.setText('.qc-diff', g.difficulty.name);
     const tl = g.glitch.diff.timeLimit;
-    this.$('.qt-timer').textContent = tl ? `穩定度 ${fmtTime(g.glitch.remaining)}` : fmtTime((performance.now() - g.stats.start) / 1000);
-    this.$('.qt-timer').classList.toggle('danger', !!tl && g.glitch.remaining < 120);
+    this.setText('.qc-timer', tl ? `穩定度 ${fmtTime(g.glitch.remaining)}` : fmtTime((performance.now() - g.stats.start) / 1000));
+    this.$('.qc-timer').classList.toggle('danger', !!tl && g.glitch.remaining < 120);
+    this.touchCtl.update();
     // 互動提示
     const prompt = this.$('.interact-prompt');
     const canActivate = g.quest.state === 'return' && g.quest.playerInTower();
     prompt.classList.toggle('hidden', !canActivate);
-    if (canActivate) prompt.innerHTML = '<kbd>F</kbd> 嵌入 5 個現實碎片，修復能源塔';
+    if (canActivate && !prompt.dataset.set) {
+      prompt.dataset.set = '1';
+      prompt.innerHTML = `${icon('tower')}<span>${this.touch ? '點右側按鈕' : '按 <kbd>F</kbd>'} 嵌入 5 個現實碎片，修復能源塔</span>`;
+    }
     // 準星目標
     const hv = g.manip.hover;
     const tl2 = this.$('.target-label');
@@ -597,13 +712,18 @@ export class UI {
     this.slowTimer += dt;
     if (this.slowTimer > 0.25) {
       this.slowTimer = 0;
-      if (this.cursorMode) {
+      if (this.dockOpen) {
         this.manipCtl?.refresh();
         this.propPanel.refresh();
       }
       this.rulesTick = (this.rulesTick || 0) + 1;
       if (this.topModal() === 'rule-editor' && this.rulesTick % 4 === 0) this.ruleEditor.refresh();
     }
+  }
+
+  setText(sel, t) {
+    const n = this.$(sel);
+    if (n && n.textContent !== t) n.textContent = t;
   }
 
   updateWaypoint(target) {

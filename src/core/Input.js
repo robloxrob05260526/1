@@ -15,6 +15,10 @@ export class Input {
     this.enabled = false; // 遊戲進行中才接受遊戲輸入
     this.dragOrbit = false;
     this._downPos = null;
+    // 觸控：虛擬搖桿向量（-1~1）與是否為觸控裝置
+    this.touch = false;
+    this.moveX = 0;
+    this.moveY = 0;
 
     window.addEventListener('keydown', (e) => {
       if (isTyping(e)) return;
@@ -83,7 +87,39 @@ export class Input {
     });
   }
 
+  // ---------- 觸控用的虛擬輸入 ----------
+  setMove(x, y) {
+    this.moveX = x;
+    this.moveY = y;
+  }
+  addLook(dx, dy) {
+    this.mouseDX += dx;
+    this.mouseDY += dy;
+  }
+  pressKey(code) {
+    if (!this.keys.has(code)) this.pressed.add(code);
+    this.keys.add(code);
+    this.bus.emit('input:key', code);
+  }
+  releaseKey(code) {
+    this.keys.delete(code);
+  }
+  virtualDown(button, shift = false) {
+    if (!this.enabled) return;
+    this.buttons.add(button);
+    this.bus.emit('input:down', { button, shift, cursor: false });
+  }
+  virtualUp(button) {
+    this.buttons.delete(button);
+    if (!this.enabled) return;
+    this.bus.emit('input:up', { button, cursor: false });
+  }
+  addWheel(n) {
+    this.wheel += n;
+  }
+
   requestLock() {
+    if (this.touch) return;
     try {
       const p = this.canvas.requestPointerLock?.();
       if (p && p.catch) p.catch(() => {});

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ASSETS } from '../core/Assets.js';
 import * as CANNON from 'cannon-es';
 import { CONFIG, clamp } from '../core/config.js';
 
@@ -65,8 +66,23 @@ export class Terrain {
     geo.setIndex(idx);
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    // 世界座標 UV：讓岩地貼圖在整片地形上密度一致
+    const uv = new Float32Array(samples * samples * 2);
+    for (let k = 0; k < samples * samples; k++) {
+      uv[k * 2] = pos[k * 3] / 9;
+      uv[k * 2 + 1] = pos[k * 3 + 2] / 9;
+    }
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     this.geo = geo;
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.02 });
+    // 地表貼圖：Babylon.js Assets「rockyGround」（CC BY 4.0）
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.95,
+      metalness: 0.0,
+      map: ASSETS.textures.ground || null,
+      normalMap: ASSETS.textures.groundN || null,
+      normalScale: new THREE.Vector2(1.2, 1.2),
+    });
     mat.onBeforeCompile = (shader) => {
       // 在地形上疊加淡淡的「模擬網格」線，強化「現實是程式」的世界觀
       shader.vertexShader = shader.vertexShader
@@ -80,7 +96,7 @@ export class Terrain {
           vec2 g = abs(fract(vWPos.xz / 6.0 - 0.5) - 0.5) / fwidth(vWPos.xz / 6.0);
           float line = 1.0 - min(min(g.x, g.y), 1.0);
           float fade = smoothstep(140.0, 20.0, length(vWPos.xz));
-          totalEmissiveRadiance += vec3(0.15, 0.55, 0.9) * line * 0.18 * fade;`
+          totalEmissiveRadiance += vec3(0.15, 0.55, 0.9) * line * 0.08 * fade;`
         );
     };
     this.mesh = new THREE.Mesh(geo, mat);
@@ -159,10 +175,11 @@ export class Terrain {
     const pos = this.geo.attributes.position.array;
     const col = this.geo.attributes.color.array;
     const c = new THREE.Color();
-    const low = new THREE.Color(0x231f3d);
-    const mid = new THREE.Color(0x3d4a66);
-    const high = new THREE.Color(0x9aa3c2);
-    const scar = new THREE.Color(0x7a3fd0);
+    const tex = !!ASSETS.textures.ground;
+    const low = new THREE.Color(tex ? 0x5a5368 : 0x231f3d);
+    const mid = new THREE.Color(tex ? 0x8a8798 : 0x3d4a66);
+    const high = new THREE.Color(tex ? 0xd4d6e2 : 0x9aa3c2);
+    const scar = new THREE.Color(tex ? 0xa070ff : 0x7a3fd0);
     for (let k = 0; k < this.heights.length; k++) {
       const h = this.heights[k];
       pos[k * 3 + 1] = h;

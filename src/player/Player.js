@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ASSETS } from '../core/Assets.js';
 import * as CANNON from 'cannon-es';
 import { CONFIG, clamp } from '../core/config.js';
 
@@ -44,6 +45,59 @@ export class Player {
   }
 
   buildMesh() {
+    const model = ASSETS.models['character-soldier'];
+    if (model) return this.buildModel(model);
+    return this.buildFallback();
+  }
+
+  /** 使用 Kenney 的 CC0 角色模型與其骨架動畫（idle／walk／sprint／jump／fall）。 */
+  buildModel(model) {
+    const root = new THREE.Group();
+    const char = model.scene;
+    // 同一個模型會在每次重建世界時重複使用，先還原變換再量測
+    char.removeFromParent();
+    char.scale.setScalar(1);
+    char.position.set(0, 0, 0);
+    char.rotation.set(0, 0, 0);
+    char.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(char);
+    const h = Math.max(0.01, box.max.y - box.min.y);
+    const s = 1.75 / h;
+    char.scale.setScalar(s);
+    char.position.y = -CONFIG.player.radius - box.min.y * s;
+    char.rotation.y = Math.PI; // 模型面向 +Z，遊戲以 -Z 為前方
+    char.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.frustumCulled = false;
+      }
+    });
+    root.add(char);
+    // 背後的能量環：顯示目前能量
+    const glow = new THREE.MeshStandardMaterial({ color: 0x062033, emissive: 0x3ee8ff, emissiveIntensity: 2.2 });
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.03, 8, 24), glow);
+    ring.position.set(0, 0.35, 0.32);
+    root.add(ring);
+    this.ring = ring;
+    this.legs = null;
+    this.mixer = new THREE.AnimationMixer(char);
+    this.actions = {};
+    for (const clip of model.animations) this.actions[clip.name] = this.mixer.clipAction(clip);
+    this.anim = null;
+    this.playAnim('idle');
+    return root;
+  }
+
+  playAnim(name) {
+    if (!this.actions || this.anim === name || !this.actions[name]) return;
+    const next = this.actions[name];
+    const prev = this.anim && this.actions[this.anim];
+    next.reset().setEffectiveWeight(1).fadeIn(0.18).play();
+    if (prev) prev.fadeOut(0.18);
+    this.anim = name;
+  }
+
+  buildFallback() {
     const g = new THREE.Group();
     const suit = new THREE.MeshStandardMaterial({ color: 0xdde3ee, roughness: 0.45, metalness: 0.3 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x1b2030, roughness: 0.6, metalness: 0.5 });
@@ -199,9 +253,21 @@ export class Player {
     const v = this.body.velocity;
     const sp = Math.hypot(v.x, v.y, v.z);
     this.walkPhase += dt * sp * 1.6;
-    const swing = this.grounded ? Math.sin(this.walkPhase) * clamp(sp / 8, 0, 0.6) : 0.3;
-    this.legs[0].rotation.x = swing;
-    this.legs[1].rotation.x = -swing;
+    if (this.mixer) {
+      const vu = v.x * this.up.x + v.y * this.up.y + v.z * this.up.z;
+      const horiz = Math.sqrt(Math.max(0, sp * sp - vu * vu));
+      let a = 'idle';
+      if (!this.grounded && !this.zeroG) a = vu > 1 ? 'jump' : 'fall';
+      else if (horiz > 8.5) a = 'sprint';
+      else if (horiz > 0.8) a = 'walk';
+      this.playAnim(a);
+      if (this.actions[a]) this.actions[a].timeScale = a === 'walk' ? clamp(horiz / 5, 0.6, 1.6) : 1;
+      this.mixer.update(dt);
+    } else {
+      const swing = this.grounded ? Math.sin(this.walkPhase) * clamp(sp / 8, 0, 0.6) : 0.3;
+      this.legs[0].rotation.x = swing;
+      this.legs[1].rotation.x = -swing;
+    }
     this.ring.rotation.z += dt * (2 + this.energy / 20);
   }
 }
