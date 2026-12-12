@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ASSETS } from '../core/Assets.js';
 import * as CANNON from 'cannon-es';
 import { CONFIG, clamp } from '../core/config.js';
+import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 
 // 可即時修改的高度場地形：視覺網格與物理高度場共用同一份資料，
 // 所以抬升／降低／挖坑後，角色與物體真的會站在新的地形上。
@@ -100,6 +101,8 @@ export class Terrain {
         );
     };
     this.mesh = new THREE.Mesh(geo, mat);
+    // 鏡頭碰撞與準星每幀都要對地形做射線檢測：用 BVH 加速（否則要逐一檢查一萬多個三角形）
+    this.mesh.raycast = acceleratedRaycast;
     this.mesh.receiveShadow = true;
     this.mesh.name = 'terrain';
     this.mesh.userData.terrain = true;
@@ -197,6 +200,8 @@ export class Terrain {
     this.geo.computeVertexNormals();
     this.geo.computeBoundingSphere();
     this.geo.computeBoundingBox();
+    if (this.geo.boundsTree) this.geo.boundsTree.refit();
+    else this.geo.boundsTree = new MeshBVH(this.geo);
   }
 
   restoreAll() {

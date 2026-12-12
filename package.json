@@ -21,7 +21,8 @@
   "homepage": "https://github.com/robloxrob05260526/1#readme",
   "dependencies": {
     "cannon-es": "^0.20.0",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "three-mesh-bvh": "^0.10.1"
   },
   "devDependencies": {
     "@iconify-json/game-icons": "^1.2.4",

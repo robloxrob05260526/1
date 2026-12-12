@@ -23,10 +23,10 @@ const { chromium, devices } = require('playwright') /* 需先 npm run preview */
   await touch('touchEnd');
   const b2 = await pos(); r.joystickMoved = +Math.hypot(b2[0] - a[0], b2[2] - a[2]).toFixed(2);
   // 視角：右側拖曳
-  r.elAt = await p.evaluate(() => { const e = document.elementFromPoint(560, 110); return e.className || e.tagName; });
+  r.elAt = await p.evaluate(() => { const e = document.elementFromPoint(540, 255); return e.className || e.tagName; });
   await p.evaluate(() => { window.__lk = 0; const z = document.querySelector('.t-right'); z.addEventListener('pointermove', () => window.__lk++); z.addEventListener('pointerdown', () => window.__lk += 100); });
   const yaw0 = await p.evaluate(() => window.__RE.camRig.yaw);
-  await touch('touchStart', 560, 110); await touch('touchMove', 610, 110); await touch('touchMove', 660, 110); await touch('touchEnd');
+  await touch('touchStart', 540, 255); await touch('touchMove', 590, 255); await touch('touchMove', 640, 255); await touch('touchEnd');
   await p.evaluate(() => window.__waitSim(0.2));
   r.lk = await p.evaluate(() => window.__lk);
   r.yawChanged = +((await p.evaluate(() => window.__RE.camRig.yaw)) - yaw0).toFixed(3);

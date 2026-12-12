@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { clamp } from '../core/config.js';
 
 const g = new THREE.Vector3();
+const SLEEPING = 2; // CANNON.Body.SLEEPING
 const p = new THREE.Vector3();
 
 // 每個物理子步驟，對每個動態物體套用：區域、時間流速、重力（全域／區域／規則）、
@@ -41,6 +42,14 @@ export function applyEntityDynamics(game, h) {
     physics.gravityAt(p, g);
     if (m.zeroG) g.set(0, 0, 0);
     g.multiplyScalar(m.gravMul);
+
+    // 休眠中的物體：重力不變、沒有漂浮／追蹤／水中效果時就不需要計算
+    if (!e.sleepG) e.sleepG = new THREE.Vector3();
+    if (b.sleepState === SLEEPING) {
+      if (!e.inWater && !m.float && !(m.track > 0) && g.distanceToSquared(e.sleepG) < 0.01) continue;
+      b.wakeUp();
+    }
+    e.sleepG.copy(g);
     const ts2 = ts * ts;
 
     if (m.float) {

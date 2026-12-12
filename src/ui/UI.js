@@ -7,6 +7,9 @@ import { dirName } from '../manip/modes/shared.js';
 import { icon } from './icons.js';
 import { MODE_ACTIONS } from './modeActions.js';
 import { TouchControls } from './TouchControls.js';
+import { Tutorial } from './Tutorial.js';
+import { QUALITY_LEVELS } from '../core/Game.js';
+import { SHARD_GUIDES, TOWER_GUIDE, stepText } from './guides.js';
 
 const fmtTime = (s) => {
   s = Math.max(0, Math.floor(s));
@@ -72,6 +75,9 @@ export class UI {
     this.propPanel = new PropertyPanel(this.$('#prop-panel'), game);
     this.ruleEditor = new RuleEditor(this.$('#rule-editor'), game);
     this.touchCtl = new TouchControls(this.$('#touch'), game, this);
+    this.tutorial = new Tutorial(this.$('#hud'), game, this);
+    this.guideSeen = new Set();
+    this.guideKey = null;
     this.buildSettings();
     this.bindEvents();
     this.show('menu');
@@ -82,10 +88,8 @@ export class UI {
     this.touch = on;
     this.game.input.touch = on;
     document.body.classList.toggle('touch', on);
-    if (on && this.game.settings.get('quality') === 'high' && !this.game.settings._touchTuned) {
-      this.game.settings._touchTuned = true;
-      this.game.settings.set('quality', 'low');
-    }
+    this.guideKey = null; // 觸控／桌機的步驟文字不同，重新產生
+    this.game.applyQuality?.();
   }
 
   template() {
@@ -114,15 +118,18 @@ export class UI {
     <div id="hud" class="hidden">
       <div id="touch"></div>
       <div class="hud-tl">
-        <button class="quest-card" data-act="quest-toggle">
+        <div class="quest-card" data-act="quest-toggle" role="button" tabindex="0">
           <div class="qc-head"><span class="qc-label">${icon('quest')}任務</span><span class="qc-diff"></span><span class="qc-timer"></span></div>
           <div class="qc-title"></div>
           <div class="qc-pips"></div>
+          <div class="qc-ability hidden"></div>
           <div class="qc-more">
             <div class="qc-detail"></div>
-            <div class="qc-hint"></div>
+            <div class="qc-goal"></div>
+            <ol class="qc-steps"></ol>
           </div>
-        </button>
+          <div class="qc-toggle"></div>
+        </div>
       </div>
       <div class="hud-tr">
         <div class="stats">
@@ -176,6 +183,7 @@ export class UI {
         <h2>已暫停</h2>
         <nav class="menu-nav">
           <button class="menu-btn primary" data-act="resume">${icon('play')}<span>繼續遊戲</span></button>
+          <button class="menu-btn" data-act="tutorial">${icon('quest')}<span>重新播放新手教學</span></button>
           <button class="menu-btn" data-act="help">${icon('help')}<span>操作說明</span></button>
           <button class="menu-btn" data-act="settings">${icon('settings')}<span>設定</span></button>
           <button class="menu-btn" data-act="unstuck">${icon('unstuck')}<span>回到安全位置</span></button>
@@ -303,8 +311,14 @@ export class UI {
           this.toggleFullscreen();
           break;
         case 'quest-toggle':
-          this.questOpen = !this.questOpen;
-          this.$('.quest-card').classList.toggle('open', this.questOpen);
+          this.setQuestOpen(!this.questOpen);
+          break;
+        case 'guide-mode':
+          this.game.manip.setMode(btn.dataset.mode);
+          break;
+        case 'tutorial':
+          this.resumeGame();
+          this.tutorial.start();
           break;
         case 'quest':
           if (this.topModal() === 'quest-panel') this.closeModal('quest-panel');
@@ -370,6 +384,48 @@ export class UI {
     this.propPanel.rebuild();
     this.requestLock();
     this.renderPips();
+    this.guideSeen = new Set();
+    this.guideKey = null;
+    this.setQuestOpen(false);
+    if (!this.tutorial.done && diff === 'normal') this.tutorial.start();
+    else this.tutorial.stop();
+  }
+
+  setQuestOpen(on) {
+    this.questOpen = on;
+    this.$('.quest-card').classList.toggle('open', on);
+    this.$('.qc-toggle').textContent = on ? '收起步驟 ▲' : '點這裡看步驟 ▼';
+  }
+
+  /** 任務卡上的「需要哪種能力＋逐步說明」。 */
+  renderGuide(guide) {
+    const ab = this.$('.qc-ability');
+    const goal = this.$('.qc-goal');
+    const steps = this.$('.qc-steps');
+    if (!guide) {
+      ab.classList.add('hidden');
+      goal.textContent = '';
+      steps.innerHTML = '';
+      return;
+    }
+    if (guide.mode) {
+      const m = this.game.manip.modes.find((x) => x.id === guide.mode);
+      const col = '#' + m.color.toString(16).padStart(6, '0');
+      ab.innerHTML = `<span class="qa-ico" style="color:${col}">${icon('mode-' + guide.mode)}</span><span class="qa-text">需要能力：<b style="color:${col}">${esc(guide.ability)}</b></span><button class="qa-switch" data-act="guide-mode" data-mode="${guide.mode}">切換</button><span class="qa-ok">${icon('check')}已選用</span>`;
+      ab.classList.remove('hidden');
+    } else ab.classList.add('hidden');
+    goal.textContent = guide.goal;
+    steps.innerHTML = guide.steps.map((st) => `<li>${esc(stepText(st, this.touch))}</li>`).join('');
+  }
+
+  currentGuide() {
+    const q = this.game.quest;
+    const pp = this.game.player.position;
+    if (q.state === 'return') return { key: 'tower', guide: TOWER_GUIDE, near: true };
+    if (q.state !== 'collect') return { key: 'none', guide: null, near: false };
+    const n = q.nextShard;
+    if (!n) return { key: 'none', guide: null, near: false };
+    return { key: 's' + n.id, guide: SHARD_GUIDES[n.id], near: n.entity.mesh.position.distanceTo(pp) < 34, shard: n };
   }
 
   resumeGame() {
@@ -587,12 +643,19 @@ export class UI {
       const row = el('div', `qp-item${s.collected ? ' done' : ''}`);
       row.style.setProperty('--c', '#' + s.color.toString(16).padStart(6, '0'));
       const d = s.collected ? '' : `${Math.round(s.entity.mesh.position.distanceTo(g.player.mesh.position))} m`;
-      row.innerHTML = `<div class="qp-gem">${icon('shard')}</div><div class="qp-text"><b>${esc(s.name)}</b><small>${esc(s.area)}${d ? '・距離 ' + d : ''}</small><p>${s.collected ? '已取得' : esc(s.hint)}</p></div><div class="qp-state">${s.collected ? icon('check') : '未取得'}</div>`;
+      row.innerHTML = `<div class="qp-gem">${icon('shard')}</div><div class="qp-text"><b>${esc(s.name)}</b><small>${esc(s.area)}${d ? '・距離 ' + d : ''}</small>${s.collected ? '<p>已取得</p>' : this.guideHtml(SHARD_GUIDES[s.id])}</div><div class="qp-state">${s.collected ? icon('check') : '未取得'}</div>`;
       list.appendChild(row);
     }
     const tower = el('div', `qp-item tower${q.state === 'done' ? ' done' : ''}`);
     tower.innerHTML = `<div class="qp-gem">${icon('tower')}</div><div class="qp-text"><b>修復能源塔</b><small>世界中央</small><p>${q.state === 'collect' ? '收集全部 5 個碎片後，回到能源塔範圍內按 F。' : q.state === 'return' ? '碎片已齊！回到能源塔按 F 修復。' : '修復中／已完成'}</p></div><div class="qp-state">${q.state === 'done' ? icon('check') : ''}</div>`;
     list.appendChild(tower);
+  }
+
+  guideHtml(gd) {
+    if (!gd) return '';
+    const m = this.game.manip.modes.find((x) => x.id === gd.mode);
+    const col = m ? '#' + m.color.toString(16).padStart(6, '0') : 'inherit';
+    return `<p class="qp-ab"><span style="color:${col}">${icon('mode-' + gd.mode)}</span>需要能力：<b style="color:${col}">${esc(gd.ability)}</b>・${esc(gd.goal)}</p><ol class="qp-steps">${gd.steps.map((st) => `<li>${esc(stepText(st, this.touch))}</li>`).join('')}</ol>`;
   }
 
   showVictory(d) {
@@ -637,9 +700,10 @@ export class UI {
         type: 'select',
         label: '畫質',
         options: [
-          { value: 'low', label: '低（最佳效能）' },
+          { value: 'low', label: '低' },
           { value: 'medium', label: '中' },
-          { value: 'high', label: '高（光暈＋高解析陰影）' },
+          { value: 'high', label: '高' },
+          { value: 'auto', label: '自動（建議）' },
         ],
         get: () => s.get('quality'),
         set: (v) => s.set('quality', v),
@@ -679,7 +743,18 @@ export class UI {
     const obj = g.quest.objective();
     this.setText('.qc-title', obj.title);
     this.setText('.qc-detail', obj.detail || '');
-    this.setText('.qc-hint', obj.hint || '');
+    const cg = this.currentGuide();
+    if (cg.key !== this.guideKey) {
+      this.guideKey = cg.key;
+      this.renderGuide(cg.guide);
+    }
+    if (cg.guide?.mode) this.$('.qc-ability').classList.toggle('active', g.manip.mode.id === cg.guide.mode);
+    if (cg.near && !this.guideSeen.has(cg.key) && !this.tutorial.active) {
+      this.guideSeen.add(cg.key);
+      this.setQuestOpen(true);
+      if (cg.shard) this.toast({ text: `抵達試煉區「${cg.shard.area.split('・').pop()}」：需要「${cg.guide.ability}」能力，步驟寫在任務卡上`, kind: 'info' });
+    }
+    this.tutorial.update(dt);
     this.setText('.qc-diff', g.difficulty.name);
     const tl = g.glitch.diff.timeLimit;
     this.setText('.qc-timer', tl ? `穩定度 ${fmtTime(g.glitch.remaining)}` : fmtTime((performance.now() - g.stats.start) / 1000));
@@ -706,8 +781,8 @@ export class UI {
     this.$('.crosshair').classList.toggle('on-target', !!hv?.entity);
     this.$('.rewind-overlay').classList.toggle('on', g.time.rewinding);
     // 路標
-    this.updateWaypoint(obj.target);
-    this.$('.fps').textContent = `${Math.round(g.fps)} FPS・${g.objects.entities.length} 物體`;
+    this.updateWaypoint(this.tutorial.target() || obj.target);
+    this.$('.fps').textContent = `${Math.round(g.fps)} FPS・畫質 ${QUALITY_LEVELS[g.qualityLevel]?.name ?? ''}${g.autoActive ? '（自動）' : ''}・${g.objects.entities.length} 物體`;
     // 面板刷新（節流）
     this.slowTimer += dt;
     if (this.slowTimer > 0.25) {
@@ -751,10 +826,15 @@ export class UI {
       x *= k;
       y *= k;
     }
-    const sx = ((x + 1) / 2) * window.innerWidth;
-    const sy = ((1 - y) / 2) * window.innerHeight;
-    wp.style.transform = `translate(${sx}px, ${sy}px)`;
-    wp.classList.toggle('edge', off);
-    this.$('.wp-dist').textContent = `${Math.round(dist)} m`;
+    // 視窗尺寸取自 renderer（避免每幀讀 window.innerWidth 觸發版面重算）
+    const vw = this.game.camera.aspect * this.game.vh || window.innerWidth;
+    const sx = ((x + 1) / 2) * vw;
+    const sy = ((1 - y) / 2) * (this.game.vh || window.innerHeight);
+    wp.style.transform = `translate(${sx.toFixed(1)}px, ${sy.toFixed(1)}px)`;
+    if (off !== this.wpOff) {
+      this.wpOff = off;
+      wp.classList.toggle('edge', off);
+    }
+    this.setText('.wp-dist', `${Math.round(dist)} m`);
   }
 }

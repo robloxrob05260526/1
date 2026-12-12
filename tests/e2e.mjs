@@ -20,7 +20,7 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 // 軟體繪圖（SwiftShader）很慢，因此所有與物理相關的等待都以「遊戲內模擬時間」計算，而不是真實時間
 await page.addInitScript(() => {
-  localStorage.setItem('reality-error-settings-v1', JSON.stringify({ quality: 'low' }));
+  localStorage.setItem('reality-error-settings-v1', JSON.stringify({ quality: 'low', qv: 2 }));
   window.__waitSim = (s) => new Promise((r) => { const g = window.__RE; const t0 = g.elapsed; const f = () => (g.elapsed - t0 >= s ? r() : setTimeout(f, 20)); f(); });
 });
 const pageErrors = [];

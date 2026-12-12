@@ -24,6 +24,7 @@ export class Player {
       collisionFilterMask: -1,
     });
     this.body.userData = { player: true };
+    this.body.allowSleep = false;
     physics.world.addBody(this.body);
     this.up = new THREE.Vector3(0, 1, 0);
     this.facing = new THREE.Vector3(0, 0, -1);

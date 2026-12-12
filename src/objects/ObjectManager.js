@@ -216,6 +216,7 @@ export class ObjectManager {
     }
     b.aabbNeedsUpdate = true;
     b.updateBoundingRadius();
+    b.wakeUp();
   }
 
   /** 把基礎屬性＋規則修正套用到剛體上（真實物理效果）。 */
@@ -223,12 +224,14 @@ export class ObjectManager {
     const b = e.body;
     const restitution = e.mods.bounce != null ? e.mods.bounce : e.props.restitution;
     const friction = e.mods.ice ? 0 : e.props.friction;
+    if (b.material.restitution !== restitution || b.material.friction !== friction) b.wakeUp();
     b.material.restitution = restitution;
     b.material.friction = friction;
     this.rebuildShape(e);
     if (e.isDynamic && Math.abs(b.mass - e.effectiveMass) > 0.01) {
       b.mass = e.effectiveMass;
       b.updateMassProperties();
+      b.wakeUp();
     }
   }
 
@@ -326,6 +329,7 @@ export class ObjectManager {
     if (i < 0) return;
     this.entities.splice(i, 1);
     this.physics.world.removeBody(e.body);
+    this.physics.wakeNear?.(e.body.position, 6);
     this.scene.remove(e.mesh);
     if (e.material) e.material.dispose();
     this.byBody.delete(e.body);

@@ -3,7 +3,8 @@ const KEY = 'reality-error-settings-v1';
 const PROGRESS_KEY = 'reality-error-progress-v1';
 
 const DEFAULTS = {
-  quality: 'high', // low | medium | high
+  qv: 2,
+  quality: 'auto', // auto | low | medium | high
   masterVolume: 0.7,
   sfxVolume: 0.8,
   musicVolume: 0.5,
@@ -33,6 +34,12 @@ export class Settings {
   constructor(bus) {
     this.bus = bus;
     this.values = safeRead(KEY, DEFAULTS);
+    // v2：畫質預設改為「自動」（舊版手機會被存成「低」或「高」）
+    if (this.values.qv !== 2) {
+      this.values.quality = 'auto';
+      this.values.qv = 2;
+      safeWrite(KEY, this.values);
+    }
     this.progress = safeRead(PROGRESS_KEY, { unlocked: ['normal'], cleared: [], bestTimes: {}, presets: [] });
   }
   get(k) {
