@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 
 // 外部素材載入器。所有素材都來自公開授權來源（見 README「素材來源與授權」）。
 // 任何單一素材載入失敗都不會讓遊戲崩潰：對應的系統會退回到內建的備援外觀。
@@ -40,16 +39,27 @@ export async function loadAssets(onProgress = () => {}) {
       })
     );
   }
-  jobs.push(() =>
-    new HDRLoader().loadAsync(BASE + 'sky/moonless_golf_1k.hdr').then((t) => {
-      t.mapping = THREE.EquirectangularReflectionMapping;
-      ASSETS.env = t;
-    })
-  );
   const gltf = new GLTFLoader();
+  // 內嵌貼圖改用 <img> 載入（blob: 圖片），避免部分主機的 CSP 擋下 fetch(blob:)
+  gltf.register((parser) => {
+    parser.textureLoader = new THREE.TextureLoader(parser.options.manager);
+    return { name: 'RE_image_textures' };
+  });
   for (const m of MODELS) {
     jobs.push(() =>
-      gltf.loadAsync(`${BASE}models/${m}.glb`).then((g) => {
+      // 模型以 base64 GLB 存在 .json 中（見 tools/pack-models.mjs）
+      fetch(`${BASE}models/${m}.json`)
+        .then((r) => {
+          if (!r.ok) throw new Error(r.status);
+          return r.json();
+        })
+        .then((j) => {
+          const bin = atob(j.glb);
+          const buf = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+          return gltf.parseAsync(buf.buffer, '');
+        })
+        .then((g) => {
         g.scene.traverse((o) => {
           if (o.isMesh) {
             o.castShadow = true;
@@ -89,6 +99,13 @@ export async function loadAssets(onProgress = () => {}) {
     }
   };
   await Promise.all(Array.from({ length: 6 }, worker));
+  // 環境光照：沿用夜空全景（Poly Haven，CC0）做為反射來源
+  if (ASSETS.textures.sky) {
+    const env = ASSETS.textures.sky.clone();
+    env.mapping = THREE.EquirectangularReflectionMapping;
+    env.needsUpdate = true;
+    ASSETS.env = env;
+  }
   return ASSETS;
 }
 

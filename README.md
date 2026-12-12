@@ -86,6 +86,7 @@ src/
   ui/        UI（所有畫面與響應式 HUD）、TouchControls（虛擬搖桿與觸控按鈕）、modeActions（各模式動作定義）、icons（自動產生）、Controls、PropertyPanel、RuleEditor、styles.css
 public/assets/  外部素材（貼圖、天空、模型、音效），見下方「素材來源與授權」
 tools/build-icons.mjs  從 game-icons 圖示集擷取用到的圖示，產生 src/ui/icons.js
+tools/pack-models.mjs  把 Kenney .glb 與其貼圖打包成自含 GLB，以 base64 存成 .json（部分靜態主機不提供 .glb）
 tests/e2e.mjs   以真實瀏覽器跑完整驗收流程
 ```
 
@@ -105,7 +106,7 @@ tests/e2e.mjs   以真實瀏覽器跑完整驗收流程
 | 介面與工具列圖示（50 個） | game-icons.net | [game-icons.net](https://game-icons.net)（Lorc、Delapouite 等作者），經 `@iconify-json/game-icons` 取得 | CC BY 3.0 |
 | 字型 | Chakra Petch、Noto Sans TC | [Google Fonts](https://fonts.google.com) | SIL OFL 1.1 |
 
-貼圖已轉為 JPG、音效轉為單聲道 MP3 以縮小體積（手機也能播放）。任何素材載入失敗時，遊戲會退回內建的程序外觀繼續執行，不會中斷。
+貼圖已轉為 JPG、音效轉為單聲道 MP3 以縮小體積（手機也能播放）；模型打包成 `public/assets/models/*.json`。任何素材載入失敗時，遊戲會退回內建的程序外觀繼續執行，不會中斷。
 
 ## 效能與錯誤處理
 
