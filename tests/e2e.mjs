@@ -39,6 +39,14 @@ const shot = (name) => page.screenshot({ path: `${OUT}/${name}.png` });
 async function walkTo(x, z, { timeout = 20000, near = 1.2, sprint = true } = {}) {
   const t0 = Date.now();
   const s0 = await ev(() => window.__RE.elapsed);
+  const steer = ([x, z]) => {
+    const g = window.__RE;
+    const p = g.player.position;
+    const d = new g.player.up.constructor(x - p.x, 0, z - p.z).applyQuaternion(g.camRig.frame.clone().invert());
+    g.camRig.yaw = Math.atan2(-d.x, -d.z);
+  };
+  await ev(steer, [x, z]); // 先轉向目標再開始前進
+  await ev(() => window.__waitSim(0.1));
   if (sprint) await page.keyboard.down('ShiftLeft');
   await page.keyboard.down('KeyW');
   let d = Infinity;
@@ -69,7 +77,7 @@ async function walkTo(x, z, { timeout = 20000, near = 1.2, sprint = true } = {})
 
 const playerPos = () => ev(() => { const p = window.__RE.player.position; return { x: p.x, y: p.y, z: p.z }; });
 const shardCollected = (id) => ev((id) => window.__RE.quest.shards.find((s) => s.id === id).collected, id);
-const teleportPlayer = (x, y, z) => ev(([x, y, z]) => { const g = window.__RE; g.player.setPosition({ x, y: y ?? g.terrain.heightAt(x, z) + 1, z }); g.player.lastSafe.set(x, g.terrain.heightAt(x, z) + 1, z); }, [x, y, z]);
+const teleportPlayer = (x, y, z) => ev(([x, y, z]) => { const g = window.__RE; g.player.setPosition({ x, y: y ?? g.terrain.heightAt(x, z) + 1, z }); g.player.body.velocity.set(0, 0, 0); g.player.lastSafe.set(x, g.terrain.heightAt(x, z) + 1, z); }, [x, y, z]);
 
 try {
   // ---------- 1. 進入遊戲並移動 ----------
@@ -393,7 +401,8 @@ try {
     return planks.filter((p) => p.frozen && !p.userData.puzzleHold).length;
   });
   await ev(() => { const g = window.__RE; window.__trace = []; let last = 0; const f = () => { if (g.elapsed - last > 0.3) { last = g.elapsed; const q = g.player.position; window.__trace.push([q.x, q.y, q.z].map((v) => +v.toFixed(1)).join(',')); } if (window.__trace.length < 80) requestAnimationFrame(f); }; f(); });
-  await walkTo(0, 76, { timeout: 15000, near: 1, sprint: false });
+  // 沿橋中線分段前進（目標點太遠時，側向偏移修正得太慢，容易從 3.2 m 寬的橋面掉下去）
+  for (const z of [55, 60, 65, 70, 76]) await walkTo(0, z, { timeout: 6000, near: 0.8, sprint: false });
   await walkTo(0, 88, { timeout: 8000, near: 0.8, sprint: false });
   const s3 = await shardCollected(3);
   if (!s3) console.log('bridge trace', await ev(() => window.__trace.join(' | ')));
